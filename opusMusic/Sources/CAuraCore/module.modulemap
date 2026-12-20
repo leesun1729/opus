@@ -1,0 +1,5 @@
+module CAuraCore [system] {
+    header "include/auracore.h"
+    link "auracore"
+    export *
+}

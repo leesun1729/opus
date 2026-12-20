@@ -1,0 +1,298 @@
+import AppKit
+import SwiftUI
+
+enum ArtworkPalette {
+    private static let palettes: [[Color]] = [
+        [Color(red: 0.96, green: 0.25, blue: 0.42), Color(red: 0.52, green: 0.18, blue: 0.74)],
+        [Color(red: 0.20, green: 0.46, blue: 0.96), Color(red: 0.12, green: 0.16, blue: 0.58)],
+        [Color(red: 0.98, green: 0.56, blue: 0.22), Color(red: 0.72, green: 0.16, blue: 0.30)],
+        [Color(red: 0.14, green: 0.68, blue: 0.62), Color(red: 0.08, green: 0.24, blue: 0.46)],
+        [Color(red: 0.62, green: 0.36, blue: 0.98), Color(red: 0.24, green: 0.14, blue: 0.62)],
+        [Color(red: 0.94, green: 0.34, blue: 0.62), Color(red: 0.40, green: 0.12, blue: 0.54)],
+    ]
+
+    static func gradient(for seed: String) -> LinearGradient {
+        var hash: UInt32 = 2_166_136_261
+        for scalar in seed.unicodeScalars {
+            hash = (hash &* 31 &+ scalar.value) & 0x7FFF_FFFF
+        }
+        let pair = palettes[Int(hash) % palettes.count]
+        return LinearGradient(colors: pair, startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+}
+
+struct ArtworkPlaceholder: View {
+    let seed: String
+    var cornerRadius: CGFloat = 10
+    var symbolScale: CGFloat = 0.34
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                ArtworkPalette.gradient(for: seed)
+                Image(systemName: "music.note")
+                    .font(.system(size: min(geo.size.width, geo.size.height) * symbolScale, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.82))
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+    }
+}
+
+struct ArtworkView: View {
+    let track: Track?
+    var size: CGFloat = 48
+    var cornerRadius: CGFloat = 10
+    var shadow: Bool = false
+
+    private let store = ArtworkStore.shared
+
+    var body: some View {
+        let image = track.flatMap { store.image(for: $0) }
+        ZStack {
+            if let track, image == nil {
+                ArtworkPlaceholder(seed: track.title.isEmpty ? track.id : track.title, cornerRadius: cornerRadius)
+            } else if track == nil {
+                OpusLogo(size: size, cornerRadius: cornerRadius)
+            }
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: size, height: size)
+                    .clipped()
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .shadow(color: shadow ? Color.black.opacity(0.45) : .clear, radius: shadow ? size * 0.12 : 0, x: 0, y: shadow ? size * 0.06 : 0)
+        .task(id: track?.key ?? "none") {
+            if let track {
+                store.load(for: track)
+            }
+        }
+    }
+}
+
+struct PlaylistArtwork: View {
+    let playlist: Playlist
+    var size: CGFloat = 180
+    var cornerRadius: CGFloat = 16
+
+    private var tracks: [Track] { Array(playlist.tracks.prefix(4)) }
+
+    var body: some View {
+        let gap: CGFloat = 1
+        let half = (size - gap) / 2
+        ZStack {
+            if tracks.isEmpty {
+                OpusLogo(size: size, cornerRadius: 0)
+                    .frame(width: size, height: size)
+            } else if tracks.count == 1 {
+                ArtworkView(track: tracks[0], size: size, cornerRadius: 0)
+            } else {
+                VStack(spacing: gap) {
+                    HStack(spacing: gap) {
+                        tile(0, side: half)
+                        tile(1, side: half)
+                    }
+                    HStack(spacing: gap) {
+                        tile(2, side: half)
+                        tile(3, side: half)
+                    }
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
+        .shadow(color: .black.opacity(0.35), radius: 16, x: 0, y: 8)
+    }
+
+    @ViewBuilder
+    private func tile(_ index: Int, side: CGFloat) -> some View {
+        if index < tracks.count {
+            ArtworkView(track: tracks[index], size: side, cornerRadius: 0)
+        } else {
+            ArtworkPlaceholder(seed: playlist.name + "\(index)", cornerRadius: 0)
+                .frame(width: side, height: side)
+        }
+    }
+}
+
+struct EqualizerBars: View {
+    var isAnimating: Bool
+    var color: Color = .auraAccentSoft
+
+    @AuraState private var pulse = false
+    private let heights: [CGFloat] = [12, 6, 14, 8, 11]
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 2) {
+            ForEach(0..<heights.count, id: \.self) { index in
+                Capsule(style: .continuous)
+                    .fill(color)
+                    .frame(width: 2.4, height: isAnimating && pulse ? heights[index] : 3.5)
+                    .animation(
+                        isAnimating
+                            ? .easeInOut(duration: 0.42).repeatForever(autoreverses: true).delay(Double(index) * 0.09)
+                            : .easeOut(duration: 0.2),
+                        value: pulse
+                    )
+            }
+        }
+        .frame(width: 18, height: 16)
+        .onAppear {
+            if isAnimating { pulse = true }
+        }
+        .onChange(of: isAnimating) { _, playing in
+            pulse = playing
+        }
+    }
+}
+
+struct Scrubber: View {
+    var value: Double
+    var duration: Double
+    var onSeek: (Double) -> Void
+
+    @AuraState private var dragging = false
+    @AuraState private var dragFraction: Double = 0
+    @AuraState private var hovering = false
+
+    private var fraction: Double {
+        if dragging { return dragFraction }
+        guard duration > 0 else { return 0 }
+        return min(max(value / duration, 0), 1)
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let width = max(geo.size.width, 1)
+            let barHeight: CGFloat = (hovering || dragging) ? 6 : 4
+            let knob: CGFloat = dragging ? 14 : 11
+            ZStack(alignment: .leading) {
+                Capsule(style: .continuous)
+                    .fill(Color.white.opacity(0.22))
+                    .frame(width: width, height: barHeight)
+                Capsule(style: .continuous)
+                    .fill(Color.white.opacity(0.94))
+                    .frame(width: max(0, width * fraction), height: barHeight)
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: knob, height: knob)
+                    .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
+                    .opacity(hovering || dragging ? 1 : 0)
+                    .offset(x: max(0, min(width, width * fraction)) - knob / 2)
+            }
+            .frame(width: width, height: geo.size.height)
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { gesture in
+                        dragging = true
+                        dragFraction = min(max(gesture.location.x / width, 0), 1)
+                    }
+                    .onEnded { gesture in
+                        let f = min(max(gesture.location.x / width, 0), 1)
+                        dragging = false
+                        onSeek(f * max(duration, 0))
+                    }
+            )
+        }
+        .frame(height: 18)
+        .animation(.easeOut(duration: 0.14), value: hovering)
+        .animation(.easeOut(duration: 0.12), value: dragging)
+    }
+}
+
+struct WaveformBars: View {
+    let peaks: [Float]
+    var color: Color
+    var barSpacing: CGFloat = 2
+
+    var body: some View {
+        GeometryReader { geo in
+            let count = max(peaks.count, 1)
+            let width = geo.size.width
+            let spacing = barSpacing
+            let barWidth = max(1, (width - spacing * CGFloat(count - 1)) / CGFloat(count))
+            HStack(alignment: .center, spacing: spacing) {
+                ForEach(0..<count, id: \.self) { index in
+                    Capsule(style: .continuous)
+                        .fill(color)
+                        .frame(width: barWidth, height: max(3, CGFloat(index < peaks.count ? peaks[index] : 0.15) * geo.size.height))
+                }
+            }
+            .frame(width: width, height: geo.size.height, alignment: .center)
+        }
+    }
+}
+
+struct WaveformScrubber: View {
+    var peaks: [Float]
+    var value: Double
+    var duration: Double
+    var onSeek: (Double) -> Void
+
+    @AuraState private var dragging = false
+    @AuraState private var dragFraction: Double = 0
+    @AuraState private var hovering = false
+
+    static let fallback: [Float] = (0..<72).map { index in
+        let t = Double(index) / 71.0
+        let envelope = sin(t * .pi)
+        let wave = 0.55 + 0.38 * sin(t * 21.0) * cos(t * 7.0 + 0.6)
+        return Float(min(max(envelope * wave + 0.12, 0.08), 1))
+    }
+
+    private var data: [Float] { peaks.isEmpty ? Self.fallback : peaks }
+
+    private var progress: Double {
+        if dragging { return dragFraction }
+        guard duration > 0 else { return 0 }
+        return min(max(value / duration, 0), 1)
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let width = max(geo.size.width, 1)
+            let height = geo.size.height
+            ZStack(alignment: .leading) {
+                WaveformBars(peaks: data, color: Color.white.opacity(0.24))
+                    .frame(width: width, height: height)
+                WaveformBars(peaks: data, color: Color.white)
+                    .frame(width: width, height: height)
+                    .mask(alignment: .leading) {
+                        Rectangle()
+                            .frame(width: max(0, width * progress), height: height)
+                    }
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: 7, height: 7)
+                    .shadow(color: .white.opacity(0.7), radius: 6)
+                    .offset(x: max(0, min(width, width * progress)) - 3.5)
+                    .opacity(hovering || dragging ? 1 : 0)
+            }
+            .frame(width: width, height: height)
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { gesture in
+                        dragging = true
+                        dragFraction = min(max(gesture.location.x / width, 0), 1)
+                    }
+                    .onEnded { gesture in
+                        let f = min(max(gesture.location.x / width, 0), 1)
+                        dragging = false
+                        onSeek(f * max(duration, 0))
+                    }
+            )
+        }
+        .frame(height: 68)
+        .animation(.easeOut(duration: 0.15), value: hovering)
+    }
+}

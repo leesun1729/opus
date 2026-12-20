@@ -1,0 +1,8 @@
+.DS_Store
+.claude/
+__pycache__/
+build/
+dist/
+opusCore/target/
+opusMusic/.build/
+opusMusic/Sources/CAuraCore/libauracore.a
