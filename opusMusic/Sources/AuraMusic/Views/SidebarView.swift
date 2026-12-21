@@ -21,11 +21,18 @@ struct SidebarView: View {
                         .frame(height: 1)
                         .padding(.vertical, 10)
 
-                    HStack {
+                    HStack(spacing: 4) {
                         Text("歌单")
                             .font(.aura(11.5, .semibold))
                             .foregroundStyle(Color.auraSecondary)
                         Spacer()
+                        Button {
+                            model.isImportPresented = true
+                        } label: {
+                            Label("导入", systemImage: "square.and.arrow.down")
+                        }
+                        .buttonStyle(SidebarImportButtonStyle())
+                        .help("导入歌单 (⌘I)")
                         Button {
                             newPlaylistName = ""
                             isNewPlaylistPrompt = true
@@ -206,6 +213,40 @@ struct SidebarView: View {
             }
             .buttonStyle(.plain)
             .help("打开设置 (⌘,)")
+        }
+    }
+}
+
+/// Compact capsule button for the playlist-section "导入" entry.
+private struct SidebarImportButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        SidebarImportButtonBody(configuration: configuration)
+    }
+
+    private struct SidebarImportButtonBody: View {
+        let configuration: ButtonStyleConfiguration
+        @AuraState private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .labelStyle(.titleAndIcon)
+                .font(.aura(11, .semibold))
+                .foregroundStyle(Color.auraText.opacity(hovering ? 1 : 0.86))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(Color.white.opacity(configuration.isPressed ? 0.16 : (hovering ? 0.12 : 0.07)))
+                )
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6)
+                )
+                .scaleEffect(configuration.isPressed ? 0.95 : 1)
+                .contentShape(Capsule())
+                .onHover { hovering = $0 }
+                .animation(.easeOut(duration: 0.14), value: hovering)
+                .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
         }
     }
 }
