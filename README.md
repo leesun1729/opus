@@ -10,13 +10,13 @@
 
 - **Apple Music 风格界面**：深色沉浸式布局、毛玻璃侧边栏与播放条、专辑配色背景、均衡器跳动指示、流畅弹簧动画。
 - **复刻 Apple Music「正在播放」页**：全幅动态模糊专辑背景；左侧（或隐藏歌词时的居中单栏）为圆角大封面、歌名 + 歌手、右上角收藏红心与「…」更多按钮、细进度条、左中右「已播放 · 音质/格式 · 剩余」时间行、纯白无底 shuffle / 上一首 / 播放暂停 / 下一首 / repeat 控件，以及底部居中的「歌词 · 播放输出 · 队列」三个按钮（已移除底部音量调节轨，音量仍可在播放条右侧与播放输出面板调节）；暂停时封面轻微缩小，播放/切歌保留弹簧动画与迷你播放条封面无缝过渡。
-- **Apple Music 风格动态歌词**：「正在播放」页右侧大字号歌词随时间滚动居中当前行。当前行按行时长与字数估算进度，由 30 fps `TimelineView` 驱动从左到右柔边扫光，并带白色高亮、轻微放大与柔光；已唱行、未唱行与译文分层显示，支持点按跳转、顶部渐隐（底部不遮罩）、「减弱动态效果」与设置开关。隐藏歌词后播放页切换为居中单栏布局。
+- **Apple Music 风格动态歌词**：「正在播放」页右侧大字号歌词随时间滚动居中当前行。有网易云真实逐词 YRC 时间时，原生 Core Animation 层用 Core Text 栅格化字形、渐变羽化前沿与 30 Hz `CADisplayLink` 做逐词白光扫过；普通词轻微上浮，长音节有缩放、上浮、辉光强调，切行采用随行间隔变化的自适应弹簧滚动。只有整行 LRC 时回退整行估时扫光。已唱行、未唱行与译文分层显示，支持点按跳转、顶部渐隐、「减弱动态效果」与设置开关及独立动效预览。隐藏歌词后播放页切换为居中单栏布局。
 - **后台播放与设置**：关闭最后一个窗口后播放器仍驻留后台继续播放，点按程序坞图标或「设置…」可重开窗口；可在设置中改为关窗即退出。设置页集中管理播放音量、关窗行为、歌词动态与翻译、缓存占用及清理，并即时保存。
 - **原生 Liquid Glass**：使用 macOS 26 的 `.glassEffect(_:in:)`（含 `.tint` / `.interactive()`）构建侧栏、播放条、迷你播放键、队列浮层、正在播放页收起按钮与各种胶囊按钮。
 - **Rust 核心（`opusCore`）**：音源解析、下载与缓存、播放队列状态机、歌单持久化、元数据（`lofty`）、波形（`symphonia`，缺格式时回退 `ffmpeg`）全部在 Rust 中完成，通过 C ABI + JSON 信封与 Swift 通信。
 - **双音源体系**：Bilibili + LX 音乐源（参考 [pdone/lx-music-source](https://github.com/pdone/lx-music-source) 的聚合解析思路）
   - **Bilibili**：WBI 签名搜索、DASH 无损/高码率音频解析并下载为 `.m4a`、视频链接（含多 P）导入、收藏夹导入。
-  - **LX 音乐源（网易云 / QQ / 酷狗 / 酷我 / 咪咕）**：实时搜索 + 本地重排（排除翻唱、伴奏、Live、钢琴版、串烧等噪声，优先原版），解析走 HYW 聚合解析接口（320k → 128k），并内置 QQ vkeys / xunhuisi、酷我 mobi / nmobi 签名、酷狗移动 `getSongInfo`、网易云外链等多路回退；解析结果按音频流嗅探格式、探测真实时长并识别 30 秒试听片段（VIP 曲目自动降级并提示）。
+  - **LX 音乐源（网易云 / QQ / 酷狗 / 酷我 / 咪咕）**：实时搜索 + 本地重排（排除翻唱、伴奏、Live、钢琴版、串烧等噪声，优先原版）。解析时并行请求各线路、并发下载校验，**第一个完整且通过时长校验的音源立即返回**；HYW 只作为有超时上限的机会候选，QQ 并行尝试 vkeys / xunhuisi，酷狗并行尝试移动直链 / tracker，其他平台可经带签名的 QQ 搜索跨源恢复（标题与歌手必须匹配，宁可不播也不拿错歌凑数）。下载后嗅探真实格式、修正码率元数据、探测真实时长并识别试听片段。
 - **导入歌单**：链接导入（网易云 / QQ / 酷狗歌单与单曲、酷狗 `gcid_…` 分享歌单、B 站视频/收藏夹）、文本列表导入（每行一首，最多 200 行，可按 B 站或 LX 五大平台匹配）、文件导入（TXT / M3U / M3U8 / JSON，支持本地音频文件与拖放）。
 - **系统集成**：媒体键与系统「正在播放」中心（`MPNowPlayingInfoCenter` / `MPRemoteCommandCenter`）、系统菜单与快捷键、空格键播放/暂停、Esc 返回。
 
@@ -46,7 +46,7 @@
   - `library.json`（歌单 / 收藏 / 最近播放）、`queue.json`（队列与播放位置）、`config.json`（可选配置）
   - `cache/audio/` 音频缓存、`cache/meta/` 音频缓存旁路元数据（音质、码率、时长、是否试听）、`cache/covers/` 封面缓存、`cache/waveforms/` 波形缓存、`cache/lyrics/` 歌词缓存（仅缓存非空结果）
   - 旧版本资料库中的抖音 / 汽水曲目会在打开时自动清理；若曾移除旧歌单，会重新触发歌单引导。
-- **播放流程**：Swift 调用 `aura_resolve` → Rust 解析/下载/缓存并计算波形 → Swift 用 `AVPlayer` 播放本地缓存文件；队列状态由 Rust 维护并持久化，自然播放结束后自动切下一首（支持单曲循环、列表循环、随机）。
+- **播放流程**：Swift 调用 `aura_resolve` → Rust 解析/下载/缓存并计算波形 → Swift 用 `AVPlayer` 播放本地缓存文件；队列状态由 Rust 维护并持久化，自然播放结束后自动切下一首（支持单曲循环、列表循环、随机）。当前曲目解析成功后，Swift 在后台低优先级预取下一首网络曲目；播放与预取同时命中同一首歌时由 Rust 的 single-flight 合并为一次解析/一次缓存写入，预取结果不替换当前播放、歌词或历史。
 
 ---
 
@@ -174,17 +174,21 @@ cargo test --lib
 
 - **搜索**
   - 网易云：`POST https://music.163.com/api/cloudsearch/pc`（每页 100，多词查询最多取 200/300 首候选池），请求间隔 ≥450 ms 串行节流并带退避重试；`search/get` POST 作为兜底。
-  - QQ：`POST https://u.y.qq.com/cgi-bin/musicu.fcg` 的 `DoSearchForQQMusicMobile`（`music.search.SearchCgiService`，移动端参数），旧版 `client_search_cp` 作为回退；记录 `file.media_mid` 到 `extra`。
+  - QQ：优先使用带桌面客户端协议签名的 `POST https://u.y.qq.com/cgi-bin/musics.fcg?sign=…`（`DoSearchForQQMusicDesktop`，每次生成独立 `searchid` / `guid` 并计算 `zzc` 签名），避免匿名未签名搜索的 `code 2001` 限额；旧版 `client_search_cp` 作为回退。记录 `file.media_mid` 到 `extra`。
   - 酷狗：`GET https://songsearch.kugou.com/song_search_v2`（移动端参数，同接口也用于引导歌单与文本匹配）。
   - 酷我：`GET http://search.kuwo.cn/r.s`（宽松 JSON 解析），多取一页候选后本地重排。
   - 咪咕：`POST https://app.c.nf.migu.cn/MIGUM2.0/v1.0/content/search_all.do`（以 `copyrightId` 作为曲目 id；搜索阶段时长常为 0，以解析阶段探测为准）。
   - 所有平台统一使用 `score_search_track` / `pick_best_lx` 重排：完整命中关键词、歌名精确等于查询词、歌手精确匹配加分；对「原唱 / 翻唱 / 伴奏 / KTV / DJ / 钢琴 / 吉他 / Live / 现场 / 演唱会 / 串烧 / remix / cover / beat / instrumental / 升调 / 降调」等在查询词未出现时扣分；过短（<45 s）或过长（>10 分钟）曲目降权；过滤网易云标题含换行或超长垃圾条目。
-- **解析（`resolve_lx`）**：按候选顺序逐个尝试，成功后用音频魔数嗅探真实格式（`mp3` / `m4a` / `flac` 等）、用 `lofty` 探测真实时长并计算波形，结果连同音质、码率、是否试听写入 `cache/meta/`。
-  1. HYW 聚合解析：`GET https://23.254.145.153/api/music/url`（平台 `wy/tx/kg/kw/mg` + 曲目 id + `key` + 名称/歌手/别名，UA `lx-music-desktop/2.6.0`），先 320k 后 128k，每次 2 次尝试。
-  2. 平台回退：QQ vkeys（`https://api.vkeys.cn/music/tencent/song/link?mid=…`）与 xunhuisi `QQMusic/Song.php`（使用 `extra` media mid）；酷我 `mobi.kuwo.cn/mobi.s` 与 `nmobi.kuwo.cn/mobi.s` 签名转链（320k/128k mp3）；酷狗移动 `https://m.kugou.com/app/i/getSongInfo.php`；网易云外链 `mp3`。
-  3. 候选 URL 去重，下载时附带平台 Referer（`adapters::referer_for_url`）。
-- **试听识别**：解析接口标记为试听，或真实时长 ≤80 s（期望 ≥100 s），或真实时长不足期望 65% 时，视为试听片段；会跳过试听候选继续尝试其他线路，全部仅剩试听时返回首个试听片段并提示「当前音源仅提供试听片段（source）」。已缓存结果直接复用（含旁路元数据）。
-- 音频缓存命中后 `resolve` 直接返回缓存（`cached=true`），不再请求网络。
+- **并发解析（`resolve_lx_inner`）**：不再按顺序等待一条线路的多次重试。每次冷解析由 Core 建一个事件通道，`LxMusic::start_resolution` 启动独立线路线程；查到 URL 后立即为去重后的候选启动独立下载线程。单个下载用音频魔数嗅探真实格式（`mp3` / `m4a` / `flac` 等），`lofty` 探测真实时长；第一个通过完整性、真实时长校验的候选立即写缓存、计算波形并返回，慢线路不再挡路。冷解析总等待上限为 16 秒，各 HTTP 请求另有更短超时。
+  1. **HYW（仅机会候选）**：`GET https://23.254.145.153/api/music/url`，每次冷解析只发一个 320k 请求、4 秒超时，不再让它的多次重试排在直连线路前。它可能返回 502 或上游超时，不再被当作主通道。
+  2. **QQ**：vkeys 与 xunhuisi 两条线路并发，各自给 4 秒 / 7 秒请求超时；vkeys 内部先请求 320k 再视情况请求 128k，xunhuisi 使用曲目 `mid`。若返回质量标记，以真实下载文件为准修正格式与时长。
+  3. **酷狗**：移动 `m.kugou.com/app/i/getSongInfo.php`（`url` + `backup_url`）与 `trackercdn.kugou.com/i/v2/` 并发。两者分别可能用 kbps / bps 上报码率，`kugou_rate` 统一换算；`bitRate=0` 输出「标准」且不再显示 `0k` / `0kbps`。
+  4. **网易云**：外链 `music.163.com/song/media/outer/url` 与其余线路并发作为机会候选；它可能跳转到 HTML 页面或仅给试听，必须经音频嗅探与真实时长校验，不能假充成功。
+  5. **跨源恢复**：非 QQ 曲目只要有歌名，就在独立线程用带签名的 QQ 搜索找同名同歌手录音；标题按字母数字规范化后要求完整相等，或原标题后有空白/标点分隔的版本说明（如 `舍得-《…》` 可接受，`晴天娃娃` 不能冒充 `晴天`）；有歌手元数据时还要求规范化歌手匹配，并优先选时长最接近的结果。找到才用该 QQ `mid` 走第 2 条线路，来源标记 `QQ跨源·…`；搜不到或歌手不同就诚实失败。
+  6. **酷我公开解析（机会候选）**：仅酷狗 / 酷我 / 咪咕曲目追加 oiapi Kuwo 备用查询，严格校验返回歌名与歌手。该接口可能只返回低码率或 410 失效链接，不参与网易云 / QQ 高码率竞速，失败会被快速淘汰。
+  7. 下载时附带平台 Referer（`adapters::referer_for_url`）；先完成的赢家由 Core 独占写音频、元数据与波形，其余在飞任务的结果被丢弃。
+- **试听识别**：解析接口标记为试听，或真实时长 ≤80 s（期望 ≥100 s），或真实时长不足期望 65% 时，视为试听片段；会继续等待其他完整候选，只有全部失败或超时且没有完整流时才回退首个试听并提示「当前音源仅提供试听片段（source）」。
+- **缓存与同曲合并**：缓存命中直接返回（`cached=true`），不请求网络。冷解析期间同一 `source:id` 的并发调用由 `single_flight` 合并：一个调用者负责解析，其余等待同一结果；发布并清理映射后，成功结果由磁盘缓存复用，失败允许下次显式播放重试。这样 Swift 的播放与后台预取同时请求一首歌时不会重复下载，也避免同时写同一个临时文件。
 
 ### 网易云 / QQ / 酷狗音乐（歌单链接解析）
 
@@ -199,10 +203,10 @@ cargo test --lib
 
 ## 已知限制
 
-- LX 音乐源依赖第三方聚合解析与各平台公开搜索接口，可用性、音质（320k / 128k）与是否仅提供试听随平台策略和曲目 VIP 状态变化；解析失败时会尝试全部回退线路，仍失败则在播放页提示错误。
+- LX 音乐源依赖第三方解析与各平台公开搜索接口，可用性、音质（320k / 128k）与是否仅提供试听随平台策略、风控和曲目 VIP 状态变化。当前实现会并发尝试可用线路，并在 16 秒总等待上限内取首个完整音频；**仍不能保证每个曲目都能恢复**。实测样本里一首酷狗网络曲目只有失效的 128k 直链，第三方备用返回同歌手但歌名不同的《幻昼》，已拒绝错曲并显示具体错误。详细设计与可复现数据见 [音频解析与切歌性能](docs/audio-resolution.md)。
 - 酷我搜索索引噪声较大，部分原版曲目可能不在前列；网易云公开搜索接口有频率限制，自动引导与批量匹配已做节流与重试，但短时间高频刷新仍可能触发限流。
-- 封面、音频、波形与歌词均缓存在本地，首次播放某首歌需要等待解析与下载完成（界面有加载指示）；纯音乐或冷门翻唱可能匹配不到同步歌词，此时会显示「暂无同步歌词」提示。
-- 歌词来自 QQ 音乐 / 网易云音乐的公开接口，部分歌曲提供译文；当前播放页使用整行进度扫光，进度按行时长与字数估算，不显示逐词上浮或长音强调。接口可用性随平台策略变化。
+- 封面、音频、波形与歌词均缓存在本地。首次冷播放仍取决于当时网络与线路，实测修复后成功曲目为 0.85–11.17 秒（不同批次有波动）；缓存热切歌可复用本地文件。播放当前曲目时会预取队列下一首，因此等预取完成再切下一首可命中磁盘缓存（基准为 21 ms）；连续快速跳过、预取尚未完成或下一首本身失败时仍可能等待或报错。
+- 歌词来自 QQ 音乐 / 网易云音乐的公开接口，部分歌曲提供译文与逐词时间。只有整行 LRC 的歌曲仍按行估算扫光；逐词动画仅在真实词时间可用时启用。界面行为与图层设计参考 Apple Music 的逆向观察及公开 AMLL 算法，不等同于 Apple 私有实现或所有曲目的逐帧一致。接口可用性随平台策略变化。
 - 网易云 / QQ / 酷狗歌单链接导入最多读取前 500 首；酷我 / 咪咕目前仅支持搜索与文本列表匹配，不支持歌单链接解析。
 - 外部歌单只读取公开接口，无需登录，也不下载原平台音频；平台接口字段或访问策略变化可能导致读取失败。
 - 本项目仅供个人学习与音乐欣赏，请勿用于商业用途或大规模抓取。
@@ -214,6 +218,7 @@ cargo test --lib
 - **JSON 字段命名**：Rust 结构体为 snake_case；Swift `Codable` 模型为 camelCase，`CoreBridge` 编码/解码均做了自动转换。
 - **波形**：每 250 ms 计算 RMS 响度，按 96 个桶求均值后归一化（`(0.08 + 0.92 * n^1.2)`），比峰值法动态范围更好看；结果写入 `cache/waveforms/`。
 - **品牌 Logo**：`OpusLogo` 优先读取 Bundle 中 `AppleMusicIcon.png`，按 `.223 × size` 圆角裁切并加细描边。`AppIcon.icns` 由同一母版 PNG 经 `sips` 生成完整 iconset、`iconutil` 打包；`build.sh` 同时复制 PNG 与 SVG 到应用包。`OpusBrandMark` 仅作为资源缺失时回退。
-- **动态歌词：行级扫光与滚动**：`LyricsView` 用引擎 5 Hz 的 `currentTime` 锚点插值出连续播放时间，`TimelineView(.animation(minimumInterval: 1/30))` 驱动当前行进度，暂停或关闭歌词动态效果时停表；行号用二分查找定位。当前行 `LyricLineView` 以 `LinearGradient` mask 从左到右扫光（进度按行时长与字数估算），切行时弹簧滚动居中；未唱行保持可读亮度，底部不做渐隐遮罩。`SettingsView` 的歌词预览使用同一套行级扫光逻辑与独立样例时间，并复用歌词动态/翻译开关。
+- **动态歌词：真实词段、原生扫光与滚动**：Rust 歌词接口优先获取网易云 YRC 的逐词时间并输出 `words`，其次回退纯 LRC，不伪造词时间。`LyricsView` 根据引擎时间锚点定位当前行，切行由 `LyricMotion.swift` 按行间隔与边界情况计算弹簧 response / damping。逐词行由 `LyricLayerView.swift` 的 `CoreTextLyricLine` 承载：Core Text 把 token 预栅格化为 2x 位图，CALayer 分层保存暗字、白字、羽化渐变，视图内 30 Hz `CADisplayLink` 推进 `solidMask` / `gradient` 与姿态，不逐帧重绘 SwiftUI；暂停、关闭动效或离开窗口停表。「减弱动态效果」仍可禁用位移动画。普通词用 AMLL 的上浮时长模型；至少 1 秒的 CJK 或 2–7 字母词使用非对称包络做放大、上浮及动态辉光，末词加强；纯 LRC 或静态回退使用 SwiftUI 整行估时扫光。`SettingsView` 的歌词预览复用同一套原生逐词渲染与阈值，由 `.animation` 的 `TimelineView` 驱动独立的循环样例时间（含 3 秒长音），不依赖真实播放。Apple 逆向证据与 AMLL 借鉴边界见 [歌词研究与实现](docs/apple-music-re-and-lyrics.md)。
 - **Apple Music 播放页布局**：`NowPlayingView` 使用 `GeometryReader` 按窗口宽高计算两栏布局：歌词开启时左控制列（约 392–560 pt）与右歌词列（360–820 pt）之间随窗口宽度保留 72–150 pt 栏间距，宽屏/全屏下多余宽度作为两侧对称留白，避免歌词被拉伸或紧贴封面；两栏内容均在各自栏内居中显示（左侧标题与进度条跟封面同宽居中，歌词逐行水平居中），关闭歌词时为居中单栏（列宽最大 500、封面最大 460）。非封面区域高度按 264 pt 预留（已去掉音量轨），封面尺寸取 `min(列宽 − 32, 可用高度 − 264, 460)`，在 1040×680 最小窗口下仍保证进度条、播放控件与底部按钮全部可见。歌词模式下点击底部歌词按钮、`…` 菜单或按 ⌘⇧G 均会以弹簧动画在双栏与单栏之间切换。
 - **调试脚本**：debug 构建下设置 `AURA_DEMO=<home|nowplaying|nowplaying_info|search|search_lx|search_qq|queue_np|queue|import|import_link|playlist|favorites|import_run|settings|large_playlist|lyrics_demo|window_lifecycle|window_quit>` 可由 `DebugHarness.swift` 驱动 AppModel 进入对应界面，便于截图冒烟测试（release 构建不包含）。`AURA_SEARCH_QUERY` 可指定 `search_lx` / `search_qq` 的查询词；`AURA_WINDOW_SIZE=1040x680` 可强制窗口尺寸；`AURA_IMPORT_URL=<链接>` 可指定 `import_link` 场景导入链接；`AURA_SCROLL_BOTTOM=1` 可滚动设置页到底部；`AURA_LYRICS_START`、`AURA_LYRICS_PAUSE=1` 可定位并暂停自包含歌词演示（含片尾长音样例）；`AURA_LYRICS_PLAIN=1` 去掉演示样例的词时间以验证经典 LRC 兜底，配合 `AURA_LYRICS_LONG=1` 可验证长句自动换行。
+- **音频并发/预取基准**：正常 debug 含 `prefetch_switch`（只操作隔离的 `AURA_DATA_DIR`），设置 `AURA_PREFETCH_TRACKS=/绝对路径/tracks.json` 播放 3 首真实网络曲目，日志记录冷解析、后台预取、切歌与引擎就绪耗时；`AURA_PREFETCH_SWITCH_DELAY_MS=100` 可测播放与预取正在解析同一首歌时的合并。纯释放优化基准另加 `swift build -c release -Xswiftc -DAURA_BENCH`；默认 `./scripts/build.sh release` 不定义该标志，交付包不含基准入口。复现方式、隔离数据与实测结果见 [音频解析与切歌性能](docs/audio-resolution.md)。

@@ -12,8 +12,12 @@
 //! Audio URLs are verified by the core (magic bytes + decoded duration) so
 //! 30s/60s trial clips are detected and skipped whenever a full source exists.
 
-use std::sync::Mutex;
+use std::sync::{mpsc, Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
+
+use base64::Engine as _;
+use sha1::{Digest, Sha1};
 
 use reqwest::blocking::Client;
 use serde_json::Value;
@@ -48,6 +52,22 @@ pub struct LxStream {
     pub preview_hint: bool,
 }
 
+/// One resolver's contribution to a streaming resolve. Providers complete in
+/// any order; the core consumes this channel while they are still running.
+pub struct ProviderOutcome {
+    pub source: &'static str,
+    pub candidates: Vec<LxStream>,
+    pub errors: Vec<String>,
+}
+
+/// Events consumed by the core. URL resolution and audio validation run in
+/// parallel so one slow or stale provider cannot hold up a healthy source.
+pub enum ResolveEvent {
+    Provider(ProviderOutcome),
+    Downloaded { stream: LxStream, bytes: Vec<u8>, duration_ms: i64, ext: String },
+    DownloadFailed { stream: LxStream, error: String },
+}
+
 pub struct LxMusic {
     client: Client,
     download_client: Client,
@@ -60,7 +80,7 @@ impl LxMusic {
     pub fn new() -> Self {
         LxMusic {
             client: build_client(20, false),
-            download_client: build_client(150, false),
+            download_client: build_client(45, false),
             netease_gate: Mutex::new(Instant::now() - Duration::from_secs(2)),
         }
     }
@@ -258,38 +278,52 @@ impl LxMusic {
     }
 
     fn search_qq(&self, query: &str, limit: usize) -> Result<Vec<Track>, String> {
-        // The legacy `client_search_cp` endpoint is flaky (HTTP 500), so use the
-        // mobile musicu search first and keep the legacy one as a fallback.
-        match self.search_qq_mobile(query, limit) {
+        // Plain unsigned requests share a tiny anonymous quota (code 2001).
+        // Use the signed desktop protocol with a fresh search session instead.
+        match self.search_qq_desktop(query, limit) {
             Ok(list) if !list.is_empty() => Ok(list),
             Ok(_) => self.search_qq_legacy(query, limit),
-            Err(mobile_err) => match self.search_qq_legacy(query, limit) {
+            Err(primary_err) => match self.search_qq_legacy(query, limit) {
                 Ok(list) if !list.is_empty() => Ok(list),
-                Ok(_) => Err(mobile_err),
-                Err(_) => Err(mobile_err),
+                Ok(_) => Err(primary_err),
+                Err(fallback_err) => Err(format!("{primary_err}；旧版接口: {fallback_err}")),
             },
         }
     }
 
-    fn search_qq_mobile(&self, query: &str, limit: usize) -> Result<Vec<Track>, String> {
+    fn search_qq_desktop(&self, query: &str, limit: usize) -> Result<Vec<Track>, String> {
+        let search_id = format!("{:016X}{:05}", next_qq_id(), next_qq_id() % 100_000);
         let body = serde_json::json!({
-            "comm": { "ct": 11, "cv": 0, "v": "8.9.75", "uin": "0" },
-            "req_1": {
-                "method": "DoSearchForQQMusicMobile",
+            "comm": {
+                "_channelid": "0", "_os_version": "6.2.9200-2", "ct": "19", "cv": "2151",
+                "guid": format!("{:016X}{:016X}", next_qq_id(), next_qq_id()),
+                "patch": "118", "psrf_access_token_expiresAt": 0, "psrf_qqaccess_token": "",
+                "psrf_qqopenid": "", "psrf_qqunionid": "", "tmeAppID": "qqmusic",
+                "tmeLoginType": 0, "uin": "0", "wid": "7223299733393904640"
+            },
+            "music.search.SearchCgiService": {
                 "module": "music.search.SearchCgiService",
+                "method": "DoSearchForQQMusicDesktop",
                 "param": {
+                    "grp": 1,
                     "num_per_page": limit,
                     "page_num": 1,
                     "query": query,
-                    "search_type": 0
+                    "remoteplace": "txt.newclient.top",
+                    "search_type": 0,
+                    "searchid": search_id
                 }
             }
         });
+        let raw = serde_json::to_string(&body).map_err(|e| format!("QQ音乐搜索编码失败: {e}"))?;
+        let sign = qq_zzc_sign(&raw);
         let resp = self
             .client
-            .post("https://u.y.qq.com/cgi-bin/musicu.fcg")
-            .headers(browser_json_headers("https://y.qq.com/", "https://y.qq.com"))
-            .json(&body)
+            .post(format!("https://u.y.qq.com/cgi-bin/musics.fcg?sign={sign}"))
+            .header(reqwest::header::USER_AGENT, "QQMusic 14090508(android 12)")
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .timeout(Duration::from_secs(5))
+            .body(raw)
             .send()
             .map_err(|e| format!("QQ音乐搜索失败: {e}"))?;
         let status = resp.status();
@@ -297,16 +331,20 @@ impl LxMusic {
             return Err(format!("QQ音乐搜索 HTTP {}", status.as_u16()));
         }
         let json: Value = resp.json().map_err(|e| format!("QQ音乐搜索解析失败: {e}"))?;
-        let code = val_i64(json.pointer("/req_1/code").unwrap_or(&Value::Null));
+        let top_code = val_i64(json.get("code").unwrap_or(&Value::Null));
+        let result = json.get("music.search.SearchCgiService").or_else(|| json.get("req"));
+        let code = val_i64(result.and_then(|r| r.get("code")).unwrap_or(&Value::Null));
         if code != 0 {
-            return Err(format!("QQ音乐搜索错误（code {code}）"));
+            return Err(format!("QQ音乐搜索错误（code {top_code}/{code}）"));
         }
-        let mut tracks = Vec::new();
-        let list = json
-            .pointer("/req_1/data/body/item_song")
+        let pending = result
+            .and_then(|r| r.pointer("/data/body/item_song"))
+            .or_else(|| result.and_then(|r| r.pointer("/data/body/song/list")));
+        let list = pending
             .and_then(|v| v.as_array())
             .cloned()
             .unwrap_or_default();
+        let mut tracks = Vec::new();
         for item in list.iter().take(limit) {
             if let Some(track) = qq_song_track(item) {
                 if !tracks.iter().any(|t: &Track| t.id == track.id) {
@@ -331,6 +369,7 @@ impl LxMusic {
                 ("new_json", "1"),
             ])
             .headers(browser_json_headers("https://y.qq.com/", "https://y.qq.com"))
+            .timeout(Duration::from_secs(4))
             .send()
             .map_err(|e| format!("QQ音乐搜索失败: {e}"))?;
         let status = resp.status();
@@ -595,8 +634,10 @@ impl LxMusic {
 
     // ───────────────────────────── resolve ─────────────────────────────
 
-    /// Resolve a track to an ordered list of candidate streams (primary first).
-    pub fn resolve(&self, track: &Track) -> Result<Vec<LxStream>, String> {
+    /// Starts independent provider workers and forwards outcomes as they arrive.
+    /// The core owns the deadline and validates downloaded bytes before caching;
+    /// a slow or stale stream therefore never blocks a healthy provider.
+    pub fn start_resolution(self: &Arc<Self>, track: &Track, tx: mpsc::Sender<ResolveEvent>) -> Result<usize, String> {
         let platform = track.source.trim().to_lowercase();
         if !is_lx_platform(&platform) {
             return Err(format!("不支持的平台: {}", track.source));
@@ -604,69 +645,90 @@ impl LxMusic {
         if track.id.trim().is_empty() {
             return Err("曲目缺少平台 ID".into());
         }
-        let mut candidates: Vec<LxStream> = Vec::new();
-        let mut errors: Vec<String> = Vec::new();
+        let mut pending = 0usize;
 
-        let (hyw, hyw_errs) = self.resolve_hyw(track, &platform);
-        candidates.extend(hyw);
-        errors.extend(hyw_errs);
-
-        let (fallbacks, fb_errs) = match platform.as_str() {
-            "qq" => self.resolve_qq_fallbacks(track),
-            "kuwo" => self.resolve_kuwo_fallbacks(track),
-            "kugou" => self.resolve_kugou_fallbacks(track),
-            "netease" => self.resolve_netease_fallbacks(track),
-            _ => (Vec::new(), Vec::new()),
-        };
-        candidates.extend(fallbacks);
-        errors.extend(fb_errs);
-
-        // De-duplicate URLs while preserving order.
-        let mut seen = std::collections::HashSet::new();
-        candidates.retain(|c| seen.insert(c.url.clone()));
-
-        if candidates.is_empty() {
-            return Err(format!(
-                "所有音源解析失败{}",
-                if errors.is_empty() { String::new() } else { format!("：{}", errors.join("；")) }
-            ));
-        }
-        Ok(candidates)
-    }
-
-    fn resolve_hyw(&self, track: &Track, platform: &str) -> (Vec<LxStream>, Vec<String>) {
-        let Some(hyw_platform) = hyw_platform(platform) else {
-            return (Vec::new(), Vec::new());
-        };
-        let mut out = Vec::new();
-        let mut errs = Vec::new();
-        for quality in ["320k", "128k"] {
-            let params = hyw_params(track, hyw_platform, quality);
-            for attempt in 0..2 {
-                match self.hyw_once(&params) {
-                    Ok(stream) => {
-                        out.push(stream);
-                        break;
-                    }
-                    Err(e) => {
-                        if attempt == 0 {
-                            std::thread::sleep(Duration::from_millis(350));
-                        } else if quality == "320k" {
-                            errs.push(format!("HYW {quality}: {e}"));
-                        } else {
-                            errs.push(format!("HYW {quality}: {e}"));
-                        }
-                    }
+        // HYW stays opportunistic: one bounded request in parallel, never a
+        // sequence of quality retries ahead of the direct sources.
+        {
+            let lx = Arc::clone(self);
+            let tr = track.clone();
+            let plat = platform.clone();
+            spawn_provider(tx.clone(), "HYW", move || {
+                let params = hyw_params(&tr, &plat, "320k");
+                match lx.hyw_once(&params, Duration::from_secs(4)) {
+                    Ok(stream) => (vec![stream], Vec::new()),
+                    Err(error) => (Vec::new(), vec![format!("HYW: {error}")]),
                 }
-            }
-            if !out.is_empty() {
-                break;
-            }
+            });
+            pending += 1;
         }
-        (out, errs)
+
+        match platform.as_str() {
+            "qq" => {
+                let lx = Arc::clone(self);
+                let mid = track.id.trim().to_string();
+                spawn_provider(tx.clone(), "QQ音乐", move || lx.resolve_qq_fast(&mid));
+                pending += 1;
+            }
+            "kugou" => {
+                let lx = Arc::clone(self);
+                let hash = track.id.trim().to_string();
+                spawn_provider(tx.clone(), "酷狗直链", move || lx.kugou_mobile_candidates(&hash));
+                pending += 1;
+                let lx = Arc::clone(self);
+                let hash = track.id.trim().to_string();
+                spawn_provider(tx.clone(), "酷狗备用", move || lx.kugou_tracker_candidates(&hash));
+                pending += 1;
+            }
+            "netease" => {
+                let id = track.id.trim().to_string();
+                spawn_provider(tx.clone(), "网易云外链", move || (netease_outer_candidate(&id), Vec::new()));
+                pending += 1;
+            }
+            _ => {}
+        }
+
+        // Cross-source recovery uses metadata already in the queue. Matching is
+        // deliberately strict: an unrelated cover is worse than an honest error.
+        if platform != "qq" && !track.title.trim().is_empty() {
+            let lx = Arc::clone(self);
+            let tr = track.clone();
+            spawn_provider(tx.clone(), "QQ跨源", move || lx.qq_cross_source_candidates(&tr));
+            pending += 1;
+        }
+
+        // Last-resort keyword relay for platforms whose own direct links are
+        // gated. It is not raced against the higher-bitrate QQ path for
+        // NetEase/QQ, where it would otherwise win with a low-bitrate stream.
+        if matches!(platform.as_str(), "kugou" | "kuwo" | "migu") && !track.title.trim().is_empty() {
+            let lx = Arc::clone(self);
+            let tr = track.clone();
+            spawn_provider(tx.clone(), "酷我备用", move || match lx.kuwo_relay_candidate(&tr) {
+                Ok(stream) => (vec![stream], Vec::new()),
+                Err(error) => (Vec::new(), vec![error]),
+            });
+            pending += 1;
+        }
+        Ok(pending)
     }
 
-    fn hyw_once(&self, params: &[(&str, String)]) -> Result<LxStream, String> {
+    /// Download and inspect audio off the calling thread. Only the core writes
+    /// the winning stream into the cache, so concurrent workers cannot collide.
+    pub fn download_async(self: &Arc<Self>, tx: mpsc::Sender<ResolveEvent>, stream: LxStream) {
+        let lx = Arc::clone(self);
+        std::thread::spawn(move || match lx.download(&stream.url) {
+            Ok(bytes) => {
+                let ext = crate::cache::sniff_audio_ext(&bytes).to_string();
+                let duration_ms = crate::metadata::probe_bytes_duration_ms(&bytes, &ext).unwrap_or(0);
+                let _ = tx.send(ResolveEvent::Downloaded { stream, bytes, duration_ms, ext });
+            }
+            Err(error) => {
+                let _ = tx.send(ResolveEvent::DownloadFailed { stream, error });
+            }
+        });
+    }
+
+    fn hyw_once(&self, params: &[(&str, String)], timeout: Duration) -> Result<LxStream, String> {
         let resp = self
             .client
             .get(format!("{HYW_BASE}/api/music/url"))
@@ -674,6 +736,7 @@ impl LxMusic {
             .header("User-Agent", HYW_UA)
             .header("X-Card-Key", HYW_KEY)
             .header("Accept", "application/json, text/plain, */*")
+            .timeout(timeout)
             .send()
             .map_err(|e| format!("请求失败: {e}"))?;
         let status = resp.status();
@@ -686,10 +749,7 @@ impl LxMusic {
         let code = val_i64(v.get("code").unwrap_or(&Value::Null));
         if code != 200 {
             let msg = val_str(v.get("msg").or_else(|| v.get("message")).unwrap_or(&Value::Null));
-            return Err(format!(
-                "code {code}{}",
-                if msg.trim().is_empty() { String::new() } else { format!(": {}", msg.trim()) }
-            ));
+            return Err(format!("code {code}{}", if msg.trim().is_empty() { String::new() } else { format!(": {}", msg.trim()) }));
         }
         let mut url = val_str(v.get("url").unwrap_or(&Value::Null));
         if url.trim().is_empty() {
@@ -703,19 +763,9 @@ impl LxMusic {
             let a = val_str(v.get("actualQuality").unwrap_or(&Value::Null));
             let q = val_str(v.get("quality").unwrap_or(&Value::Null));
             let r = val_str(v.get("requestedQuality").unwrap_or(&Value::Null));
-            if !a.trim().is_empty() {
-                a
-            } else if !q.trim().is_empty() {
-                q
-            } else {
-                r
-            }
+            if !a.trim().is_empty() { a } else if !q.trim().is_empty() { q } else { r }
         };
-        let quality = if actual.trim().is_empty() {
-            "320k".to_string()
-        } else {
-            actual.trim().to_lowercase()
-        };
+        let quality = if actual.trim().is_empty() { "320k".to_string() } else { actual.trim().to_lowercase() };
         let mut source_name = val_str(v.get("sourceName").unwrap_or(&Value::Null));
         if source_name.trim().is_empty() {
             source_name = val_str(v.get("source").unwrap_or(&Value::Null));
@@ -726,21 +776,50 @@ impl LxMusic {
             bitrate: bitrate_from_quality(&quality),
             url,
             quality,
-            source_name: if source_name.trim().is_empty() {
-                "HYW 聚合".into()
-            } else {
-                source_name.trim().to_string()
-            },
+            source_name: if source_name.trim().is_empty() { "HYW 聚合".into() } else { source_name.trim().to_string() },
             preview_hint,
         })
     }
 
-    fn resolve_qq_fallbacks(&self, track: &Track) -> (Vec<LxStream>, Vec<String>) {
+    /// Race the two QQ URL services instead of paying each one's timeout in
+    /// sequence. The first non-empty candidate list wins; failed workers are
+    /// detached and their late sends are ignored.
+    fn resolve_qq_fast(self: &Arc<Self>, mid: &str) -> (Vec<LxStream>, Vec<String>) {
+        let (tx, rx) = mpsc::channel();
+        {
+            let lx = Arc::clone(self);
+            let id = mid.to_string();
+            spawn_provider(tx.clone(), "vkeys", move || lx.vkeys_candidates(&id));
+        }
+        {
+            let lx = Arc::clone(self);
+            let id = mid.to_string();
+            spawn_provider(tx.clone(), "xunhuisi", move || lx.xunhuisi_candidates(&id));
+        }
+        drop(tx);
+        let mut errors = Vec::new();
+        for _ in 0..2 {
+            match rx.recv_timeout(Duration::from_secs(9)) {
+                Ok(ResolveEvent::Provider(outcome)) => {
+                    let ProviderOutcome { candidates, errors: worker_errors, .. } = outcome;
+                    errors.extend(worker_errors);
+                    if !candidates.is_empty() {
+                        return (candidates, errors);
+                    }
+                }
+                Ok(_) => {}
+                Err(_) => {
+                    errors.push("QQ 音乐备用源响应超时".into());
+                    break;
+                }
+            }
+        }
+        (Vec::new(), errors)
+    }
+
+    fn vkeys_candidates(&self, mid: &str) -> (Vec<LxStream>, Vec<String>) {
         let mut out = Vec::new();
         let mut errs = Vec::new();
-        let mid = track.id.trim();
-
-        // vkeys v3 song link (MP3 320k / 128k)
         for (code_q, label) in [("8", "320k"), ("6", "128k")] {
             let attempt = self
                 .client
@@ -748,6 +827,7 @@ impl LxMusic {
                 .query(&[("mid", mid), ("quality", code_q)])
                 .header("User-Agent", UA_WEB)
                 .header("Accept", "application/json")
+                .timeout(Duration::from_secs(4))
                 .send()
                 .and_then(|r| r.error_for_status())
                 .and_then(|r| r.json::<Value>());
@@ -770,11 +850,7 @@ impl LxMusic {
                         continue;
                     }
                     let kbps = val_str(data.get("kbps").unwrap_or(&Value::Null));
-                    let quality = if kbps.trim().is_empty() {
-                        label.to_string()
-                    } else {
-                        kbps.trim().to_lowercase()
-                    };
+                    let quality = if kbps.trim().is_empty() { label.to_string() } else { kbps.trim().to_lowercase() };
                     out.push(LxStream {
                         format_hint: format_from_url(&url),
                         bitrate: bitrate_from_quality(&quality),
@@ -785,19 +861,20 @@ impl LxMusic {
                     });
                     break;
                 }
-                Err(e) => {
-                    errs.push(format!("vkeys: {e}"));
-                }
+                Err(e) => errs.push(format!("vkeys: {e}")),
             }
         }
+        (out, errs)
+    }
 
-        // xunhuisi QQ Music (AAC / m4a, also returns lyrics for some tracks)
+    fn xunhuisi_candidates(&self, mid: &str) -> (Vec<LxStream>, Vec<String>) {
         let attempt = self
             .client
             .get("https://api.xunhuisi.store/API/QQMusic/Song.php")
             .query(&[("mid", mid), ("type", "json")])
             .header("User-Agent", UA_WEB)
             .header("Accept", "application/json")
+            .timeout(Duration::from_secs(7))
             .send()
             .and_then(|r| r.error_for_status())
             .and_then(|r| r.json::<Value>());
@@ -807,162 +884,154 @@ impl LxMusic {
                 let url = val_str(v.get("music_url").unwrap_or(&Value::Null)).trim().to_string();
                 if api_code == 200 && url.starts_with("http") {
                     let raw_quality = val_str(v.get("quality").unwrap_or(&Value::Null));
-                    let quality = if raw_quality.trim().is_empty() {
-                        "320k".to_string()
-                    } else {
-                        raw_quality.trim().to_string()
-                    };
+                    let quality = if raw_quality.trim().is_empty() { "320k".to_string() } else { raw_quality.trim().to_string() };
                     let bitrate = bitrate_from_quality(&raw_quality).or(Some(320_000));
-                    out.push(LxStream {
+                    (vec![LxStream {
                         format_hint: format_from_url(&url),
                         bitrate,
                         url,
                         quality,
                         source_name: "xunhuisi".into(),
                         preview_hint: false,
-                    });
+                    }], Vec::new())
                 } else {
-                    errs.push(format!("xunhuisi: code {api_code}"));
+                    (Vec::new(), vec![format!("xunhuisi: code {api_code}")])
                 }
             }
-            Err(e) => errs.push(format!("xunhuisi: {e}")),
+            Err(e) => (Vec::new(), vec![format!("xunhuisi: {e}")]),
         }
-        (out, errs)
     }
 
-    fn resolve_kuwo_fallbacks(&self, track: &Track) -> (Vec<LxStream>, Vec<String>) {
-        let mut out = Vec::new();
-        let mut errs = Vec::new();
-        let rid = track.id.trim();
-        let endpoints = [
-            ("http://mobi.kuwo.cn/mobi.s", "kwplayer_ar_5.1.0.0_B_jiakong_vh.apk"),
-            (
-                "http://nmobi.kuwo.cn/mobi.s",
-                "kwplayerhd_ar_4.3.0.8_tianbao_T1A_qirui.apk",
-            ),
-        ];
-        for br in ["320kmp3", "128kmp3"] {
-            for (base, source_apk) in endpoints {
-                let mut params: Vec<(&str, &str)> = vec![
-                    ("f", "web"),
-                    ("user", "0"),
-                    ("source", source_apk),
-                    ("type", "convert_url_with_sign"),
-                    ("rid", rid),
-                    ("br", br),
-                ];
-                if base.contains("mobi.kuwo.cn") && !base.contains("nmobi") {
-                    params.push(("android_id", "0"));
-                }
-                let attempt = self
-                    .client
-                    .get(base)
-                    .query(&params)
-                    .headers(header_map(&[("User-Agent", UA_WEB), ("Referer", "http://www.kuwo.cn/")]))
-                    .send()
-                    .and_then(|r| r.error_for_status())
-                    .and_then(|r| r.json::<Value>());
-                match attempt {
-                    Ok(v) => {
-                        let url = val_str(v.pointer("/data/url").unwrap_or(&Value::Null)).trim().to_string();
-                        if !url.starts_with("http") {
-                            let msg = val_str(v.get("msg").or_else(|| v.get("message")).unwrap_or(&Value::Null));
-                            errs.push(format!("kuwo {br}: {}", if msg.is_empty() { "未返回地址".into() } else { msg }));
-                            continue;
-                        }
-                        let bitrate_kbps = val_i64(v.pointer("/data/bitrate").unwrap_or(&Value::Null));
-                        let quality = if bitrate_kbps > 0 {
-                            format!("{}k", bitrate_kbps)
-                        } else if br.starts_with("320") {
-                            "320k".to_string()
-                        } else {
-                            "128k".to_string()
-                        };
-                        let mut format = val_str(v.pointer("/data/format").unwrap_or(&Value::Null)).trim().to_lowercase();
-                        if format.is_empty() {
-                            format = format_from_url(&url);
-                        }
-                        out.push(LxStream {
-                            url,
-                            quality: quality.clone(),
-                            bitrate: Some(if bitrate_kbps > 0 { bitrate_kbps * 1000 } else { bitrate_from_quality(&quality).unwrap_or(0) }),
-                            format_hint: format,
-                            source_name: "酷我直链".into(),
-                            preview_hint: false,
-                        });
-                        break;
-                    }
-                    Err(e) => errs.push(format!("kuwo {br}: {e}")),
-                }
-            }
-            if !out.is_empty() {
-                break;
-            }
-        }
-        (out, errs)
-    }
-
-    fn resolve_kugou_fallbacks(&self, track: &Track) -> (Vec<LxStream>, Vec<String>) {
-        let mut out = Vec::new();
-        let mut errs = Vec::new();
-        let hash = track.id.trim();
+    fn kugou_mobile_candidates(&self, hash: &str) -> (Vec<LxStream>, Vec<String>) {
         let attempt = self
             .client
             .get("https://m.kugou.com/app/i/getSongInfo.php")
             .query(&[("cmd", "playInfo"), ("hash", hash)])
-            .headers(header_map(&[
-                ("User-Agent", UA_MOBILE_IPHONE),
-                ("Referer", "https://m.kugou.com/"),
-            ]))
+            .headers(header_map(&[("User-Agent", UA_MOBILE_IPHONE), ("Referer", "https://m.kugou.com/")]))
+            .timeout(Duration::from_secs(4))
             .send()
             .and_then(|r| r.error_for_status())
             .and_then(|r| r.json::<Value>());
         match attempt {
             Ok(v) => {
-                let url = val_str(v.get("url").unwrap_or(&Value::Null)).trim().to_string();
-                if url.starts_with("http") {
-                    let br = val_i64(v.get("bitRate").unwrap_or(&Value::Null));
-                    let quality = if br > 0 { format!("{}k", br / 1000) } else { "128k".to_string() };
-                    let mut format = val_str(v.get("extName").unwrap_or(&Value::Null)).trim().to_lowercase();
-                    if format.is_empty() {
-                        format = format_from_url(&url);
+                let mut urls: Vec<String> = Vec::new();
+                let primary = val_str(v.get("url").unwrap_or(&Value::Null)).trim().to_string();
+                if primary.starts_with("http") { urls.push(primary); }
+                if let Some(backups) = v.get("backup_url").and_then(|x| x.as_array()) {
+                    for backup in backups {
+                        let url = val_str(backup).trim().to_string();
+                        if url.starts_with("http") && !urls.contains(&url) { urls.push(url); }
                     }
-                    out.push(LxStream {
-                        format_hint: format,
-                        bitrate: if br > 0 { Some(br) } else { bitrate_from_quality(&quality) },
-                        url,
-                        quality,
-                        source_name: "酷狗直链".into(),
-                        preview_hint: false,
-                    });
-                } else {
-                    errs.push("酷狗直链未返回地址".into());
                 }
+                if urls.is_empty() {
+                    return (Vec::new(), vec![format!("酷狗直链未返回地址（status {}）", val_i64(v.get("status").unwrap_or(&Value::Null)))]);
+                }
+                let raw_rate = val_i64(v.get("bitRate").unwrap_or(&Value::Null));
+                let (quality, bitrate) = kugou_rate(raw_rate);
+                let mut format = val_str(v.get("extName").unwrap_or(&Value::Null)).trim().to_lowercase();
+                let out = urls.into_iter().map(|url| {
+                    if format.is_empty() { format = format_from_url(&url); }
+                    LxStream {
+                        format_hint: format.clone(), bitrate, url, quality: quality.clone(), source_name: "酷狗直链".into(), preview_hint: false,
+                    }
+                }).collect();
+                (out, Vec::new())
             }
-            Err(e) => errs.push(format!("酷狗直链: {e}")),
+            Err(e) => (Vec::new(), vec![format!("酷狗直链: {e}")]),
         }
-        (out, errs)
     }
 
-    fn resolve_netease_fallbacks(&self, track: &Track) -> (Vec<LxStream>, Vec<String>) {
-        // Public outer-link redirect: free songs return the real file, VIP
-        // tracks return 404 (which the core rejects during download).
-        let id = track.id.trim();
-        if id.is_empty() {
-            return (Vec::new(), Vec::new());
+    fn kugou_tracker_candidates(&self, hash: &str) -> (Vec<LxStream>, Vec<String>) {
+        let key = format!("{:x}", md5::compute(format!("{hash}kgcloudv2")));
+        let attempt = self
+            .client
+            .get("https://trackercdn.kugou.com/i/v2/")
+            .query(&[("hash", hash), ("key", key.as_str()), ("cmd", "25"), ("behavior", "play"), ("pid", "1")])
+            .headers(header_map(&[("User-Agent", UA_MOBILE_IPHONE), ("Referer", "https://m.kugou.com/")]))
+            .timeout(Duration::from_secs(4))
+            .send()
+            .and_then(|r| r.error_for_status())
+            .and_then(|r| r.json::<Value>());
+        match attempt {
+            Ok(v) => {
+                let status = val_i64(v.get("status").unwrap_or(&Value::Null));
+                let urls: Vec<String> = v.get("url").and_then(|x| x.as_array()).map(|items| {
+                    items.iter().map(|x| val_str(x).trim().to_string()).filter(|x| x.starts_with("http")).collect()
+                }).unwrap_or_default();
+                if status != 1 || urls.is_empty() {
+                    return (Vec::new(), Vec::new());
+                }
+                let (quality, bitrate) = kugou_rate(val_i64(v.get("bitRate").unwrap_or(&Value::Null)));
+                let ext = val_str(v.get("extName").unwrap_or(&Value::Null)).trim().to_lowercase();
+                let out = urls.into_iter().map(|url| LxStream {
+                    format_hint: if ext.is_empty() { format_from_url(&url) } else { ext.clone() },
+                    bitrate, url, quality: quality.clone(), source_name: "酷狗备用".into(), preview_hint: false,
+                }).collect();
+                (out, Vec::new())
+            }
+            Err(e) => (Vec::new(), vec![format!("酷狗备用: {e}")]),
         }
-        (
-            vec![LxStream {
-                url: format!("https://music.163.com/song/media/outer/url?id={id}.mp3"),
-                quality: "128k".into(),
-                bitrate: Some(128_000),
-                format_hint: "mp3".into(),
-                source_name: "网易云外链".into(),
-                preview_hint: false,
-            }],
-            Vec::new(),
-        )
     }
+
+    fn qq_cross_source_candidates(self: &Arc<Self>, track: &Track) -> (Vec<LxStream>, Vec<String>) {
+        let mut query = track.title.trim().to_string();
+        if !track.artist.trim().is_empty() { query.push(' '); query.push_str(track.artist.trim()); }
+        let found = match self.search_qq(&query, 8) {
+            Ok(list) => list,
+            Err(error) => return (Vec::new(), vec![format!("QQ 跨源搜索失败: {error}")]),
+        };
+        let best = found.into_iter()
+            .filter(|candidate| names_match(&track.title, &candidate.title) && artists_match(&track.artist, &candidate.artist))
+            .min_by_key(|candidate| if track.duration_ms > 0 { (candidate.duration_ms - track.duration_ms).abs() } else { 0 });
+        let Some(candidate) = best else {
+            return (Vec::new(), vec![format!("QQ 跨源: 未找到与「{}」同名同歌手的录音", track.title.trim())]);
+        };
+        let (mut candidates, errors) = self.resolve_qq_fast(&candidate.id);
+        for stream in &mut candidates { stream.source_name = format!("QQ跨源·{}", stream.source_name); }
+        (candidates, errors)
+    }
+
+    fn kuwo_relay_candidate(&self, track: &Track) -> Result<LxStream, String> {
+        let mut query = track.title.trim().to_string();
+        if !track.artist.trim().is_empty() { query.push(' '); query.push_str(track.artist.trim()); }
+        if query.is_empty() { return Err("缺少歌名，无法查询备用音源".into()); }
+        let v: Value = self
+            .client
+            .get("https://oiapi.net/api/Kuwo")
+            .query(&[("msg", query.as_str()), ("n", "1"), ("br", "5")])
+            .header("User-Agent", UA_WEB)
+            .header("Accept", "application/json")
+            .timeout(Duration::from_secs(4))
+            .send()
+            .and_then(|r| r.error_for_status())
+            .and_then(|r| r.json())
+            .map_err(|e| format!("备用查询失败: {e}"))?;
+        let code = val_i64(v.get("code").unwrap_or(&Value::Null));
+        if code != 1 {
+            let message = val_str(v.get("message").unwrap_or(&Value::Null));
+            return Err(format!("没有可用结果（code {code}）{}", if message.is_empty() { String::new() } else { format!(": {}", preview_text(&message)) }));
+        }
+        let data = v.get("data").filter(|d| d.is_object()).ok_or_else(|| "未返回曲目信息".to_string())?;
+        let returned_title = val_str(data.get("song").unwrap_or(&Value::Null));
+        let returned_artist = val_str(data.get("singer").unwrap_or(&Value::Null));
+        if !names_match(&track.title, &returned_title) || !artists_match(&track.artist, &returned_artist) {
+            return Err(format!("返回曲目不匹配: {returned_title} / {returned_artist}"));
+        }
+        let url = val_str(data.get("url").unwrap_or(&Value::Null)).trim().to_string();
+        if !url.starts_with("http") { return Err("未返回音频地址".into()); }
+        let bitrate_kbps = val_i64(data.get("bitrate").unwrap_or(&Value::Null));
+        let mut format = val_str(data.get("format").unwrap_or(&Value::Null)).trim().to_lowercase();
+        if format.is_empty() { format = format_from_url(&url); }
+        Ok(LxStream {
+            url,
+            quality: if bitrate_kbps > 0 { format!("{bitrate_kbps}k") } else { "标准".into() },
+            bitrate: if bitrate_kbps > 0 { Some(bitrate_kbps * 1000) } else { None },
+            format_hint: format,
+            source_name: "酷我备用".into(),
+            preview_hint: false,
+        })
+    }
+
 
     // ───────────────────────────── download ─────────────────────────────
 
@@ -1008,18 +1077,83 @@ impl LxMusic {
     }
 }
 
-// ───────────────────────────── helpers ─────────────────────────────
-
-fn hyw_platform(platform: &str) -> Option<&'static str> {
-    match platform {
-        "netease" => Some("wy"),
-        "qq" => Some("tx"),
-        "kugou" => Some("kg"),
-        "kuwo" => Some("kw"),
-        "migu" => Some("mg"),
-        _ => None,
-    }
+/// Run one provider on a detached thread. Sends are best-effort because the
+/// core may already have selected a winner and dropped its receiver.
+fn spawn_provider<F>(tx: mpsc::Sender<ResolveEvent>, source: &'static str, work: F)
+where
+    F: FnOnce() -> (Vec<LxStream>, Vec<String>) + Send + 'static,
+{
+    std::thread::spawn(move || {
+        let (candidates, errors) = work();
+        let _ = tx.send(ResolveEvent::Provider(ProviderOutcome { source, candidates, errors }));
+    });
 }
+
+fn netease_outer_candidate(id: &str) -> Vec<LxStream> {
+    if id.trim().is_empty() { return Vec::new(); }
+    vec![LxStream {
+        url: format!("https://music.163.com/song/media/outer/url?id={}.mp3", id.trim()),
+        quality: "128k".into(), bitrate: Some(128_000), format_hint: "mp3".into(),
+        source_name: "网易云外链".into(), preview_hint: false,
+    }]
+}
+
+/// Kugou reports kbps as 128 on mobile and bps as 128000 on the tracker.
+fn kugou_rate(raw: i64) -> (String, Option<i64>) {
+    if raw <= 0 { return ("标准".into(), None); }
+    let kbps = if raw > 1_000 { raw / 1_000 } else { raw };
+    (format!("{kbps}k"), Some(kbps * 1_000))
+}
+
+fn normalized_name(text: &str) -> String {
+    text.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).collect()
+}
+
+/// Exact names or an annotated edition of the same title are accepted. Missing,
+/// unrelated, or merely prefix-sharing titles (e.g. 晴天 vs 晴天娃娃) are not.
+/// This is used only for cross-source lookup.
+fn names_match(requested: &str, candidate: &str) -> bool {
+    let wanted = normalized_name(requested);
+    let got = normalized_name(candidate);
+    if wanted.is_empty() || got.is_empty() {
+        return false;
+    }
+    if got == wanted {
+        return true;
+    }
+    if !got.starts_with(&wanted) {
+        return false;
+    }
+    // Find where the requested title ends in the raw spelling so punctuation
+    // can separate an edition annotation without treating it as part of a name.
+    let mut acc = String::new();
+    let mut chars = candidate.chars().peekable();
+    while let Some(c) = chars.next() {
+        for lower in c.to_lowercase().filter(|c| c.is_alphanumeric()) {
+            acc.push(lower);
+            if acc == wanted {
+                return chars.peek().is_some_and(|next| {
+                    !next.is_alphanumeric()
+                        && matches!(next, ' ' | '\t' | '-' | '—' | '–' | '－' | ':' | '：' | '(' | '（' | '[' | '【' | '{' | '｛' | '《' | '<' | '〈' | ')' | '）' | ']' | '】' | '}' | '｝' | '》' | '>' | '〉' | '·' | '・' | '～' | '~' | '/' | '／' | '|' | '｜' | '•')
+                });
+            }
+            if !wanted.starts_with(&acc) {
+                return false;
+            }
+        }
+    }
+    false
+}
+
+fn artists_match(requested: &str, candidate: &str) -> bool {
+    let wanted = normalized_name(requested);
+    if wanted.is_empty() { return true; }
+    let got = normalized_name(candidate);
+    !got.is_empty() && (got == wanted || got.contains(&wanted) || wanted.contains(&got))
+}
+
+
+// ───────────────────────────── helpers ─────────────────────────────
 
 fn hyw_params(track: &Track, platform: &str, quality: &str) -> Vec<(&'static str, String)> {
     let id = track.id.trim();
@@ -1196,7 +1330,7 @@ fn qq_song_track(item: &Value) -> Option<Track> {
         }
     };
     let mid = mid.trim().to_string();
-    let mut title = strip_html(&val_str(item.get("name").unwrap_or(&Value::Null))).trim().to_string();
+    let mut title = strip_html(&val_str(item.get("name").or_else(|| item.get("title")).unwrap_or(&Value::Null))).trim().to_string();
     if title.is_empty() {
         title = strip_html(&val_str(item.get("songname").unwrap_or(&Value::Null))).trim().to_string();
     }
@@ -1547,6 +1681,36 @@ impl RelaxedParser {
     }
 }
 
+static QQ_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn next_qq_id() -> u64 {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64).unwrap_or(0);
+    let n = QQ_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let mut z = nanos ^ n.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ ((std::process::id() as u64) << 32);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// QQ Music desktop search request signature, matching the public LX Music
+/// client implementation. The signing key is part of the request format,
+/// not a user credential or a secret obtained from the local installation.
+fn qq_zzc_sign(text: &str) -> String {
+    let digest = format!("{:x}", Sha1::digest(text.as_bytes()));
+    let pick = |indexes: &[usize]| indexes.iter().filter_map(|&i| digest.as_bytes().get(i)).map(|&b| b as char).collect::<String>();
+    let part1 = pick(&[23, 14, 6, 36, 16, 40, 7, 19]);
+    let part2 = pick(&[16, 1, 32, 12, 19, 27, 8, 5]);
+    const SCRAMBLE: [u8; 20] = [89, 39, 179, 150, 218, 82, 58, 252, 177, 52, 186, 123, 120, 64, 242, 133, 143, 161, 121, 179];
+    let bytes: Vec<u8> = SCRAMBLE.iter().enumerate().map(|(i, &v)| {
+        let hex = &digest[i * 2..i * 2 + 2];
+        v ^ u8::from_str_radix(hex, 16).unwrap_or(0)
+    }).collect();
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    let b64: String = encoded.chars().filter(|c| !matches!(c, '/' | '+' | '=')).collect();
+    format!("zzc{part1}{b64}{part2}").to_lowercase()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1563,6 +1727,38 @@ mod tests {
         assert_eq!(format_from_url("https://a.b/c.mp3?x=1"), "mp3");
         assert_eq!(format_from_url("https://a.b/c.m4a"), "m4a");
         assert_eq!(format_from_url("https://a.b/stream"), "mp3");
+    }
+
+    #[test]
+    fn signs_qq_desktop_search_with_client_protocol() {
+        assert_eq!(qq_zzc_sign("{\"b\":\"测试\",\"a\":1}"), "zzcc98c8cble5lgnfkyw09zt3ijdsk3lshc8dffb7a6");
+        assert_ne!(next_qq_id(), next_qq_id());
+    }
+
+    #[test]
+    fn kugou_rate_normalizes_kbps_and_rejects_zero_metadata() {
+        assert_eq!(kugou_rate(128), ("128k".into(), Some(128_000)));
+        assert_eq!(kugou_rate(320), ("320k".into(), Some(320_000)));
+        assert_eq!(kugou_rate(320_000), ("320k".into(), Some(320_000)));
+        assert_eq!(kugou_rate(128_000), ("128k".into(), Some(128_000)));
+        assert_eq!(kugou_rate(0), ("标准".into(), None));
+    }
+
+    #[test]
+    fn cross_source_requires_matching_title_and_artist() {
+        assert!(names_match("舍得", "舍得-《双世宠妃》网剧片尾曲"));
+        assert!(names_match("晴天", "晴天 (Live)"));
+        assert!(names_match("江湖如梦 (戏腔版)", "江湖如梦 (戏腔版) - 现场"));
+        assert!(names_match("Sunny Day", "SUNNY DAY (Acoustic)"));
+        assert!(!names_match("晴天", "晴天娃娃"));
+        assert!(!names_match("晴天", "晴天霹雳"));
+        assert!(!names_match("所谓有求而不得", "幻昼 (忧郁PHONK)"));
+        assert!(!names_match("江湖如梦 (戏腔版)", "江湖如梦"));
+        assert!(!names_match("", ""));
+        assert!(artists_match("王唯旖", "王唯旖"));
+        assert!(artists_match("周杰伦", "周杰伦 / 费玉清"));
+        assert!(!artists_match("音乐文件夹", "耳机分你一半"));
+        assert!(!artists_match("音乐文件夹", ""));
     }
 
     #[test]

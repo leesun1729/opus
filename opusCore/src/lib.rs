@@ -23,16 +23,18 @@ pub mod queue;
 pub mod waveform;
 
 use std::ffi::{CStr, CString};
+use std::collections::{HashMap, HashSet};
 use std::os::raw::{c_char, c_int};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use crate::adapters::bilibili::Bilibili;
-use crate::adapters::lx::{is_lx_platform, LxMusic, LxStream};
+use crate::adapters::lx::{is_lx_platform, LxMusic, LxStream, ResolveEvent};
 use crate::adapters::music_playlists::MusicPlaylists;
 use crate::adapters::referer_for_url;
 use crate::cache::{
@@ -40,21 +42,63 @@ use crate::cache::{
 };
 use crate::http::{build_client, header_map, UA_WEB};
 use crate::library::Library;
-use crate::metadata::{probe_bytes_duration_ms, probe_local};
+use crate::metadata::probe_local;
 use crate::model::*;
 use crate::playlist::{curated_lx_playlist, pick_best_bilibili};
 use crate::queue::Queue;
 use crate::waveform::{compute_peaks, WAVEFORM_BUCKETS};
 
+/// A network resolution shared by every caller asking for the same track.
+/// Keeping it here (rather than only in the UI) also protects the cache from
+/// concurrent writers when playback and background prefetch overlap.
+struct Flight<T> {
+    result: Mutex<Option<T>>,
+    ready: Condvar,
+}
+
+fn single_flight<T: Clone + Send + 'static>(
+    slots: &Mutex<HashMap<String, Arc<Flight<T>>>>,
+    key: String,
+    run: impl FnOnce() -> T,
+) -> T {
+    let (flight, leader) = {
+        let mut map = slots.lock().unwrap_or_else(|e| e.into_inner());
+        match map.get(&key) {
+            Some(existing) => (Arc::clone(existing), false),
+            None => {
+                let created = Arc::new(Flight { result: Mutex::new(None), ready: Condvar::new() });
+                map.insert(key.clone(), Arc::clone(&created));
+                (created, true)
+            }
+        }
+    };
+    if leader {
+        let value = run();
+        *flight.result.lock().unwrap_or_else(|e| e.into_inner()) = Some(value.clone());
+        flight.ready.notify_all();
+        let mut map = slots.lock().unwrap_or_else(|e| e.into_inner());
+        if map.get(&key).is_some_and(|current| Arc::ptr_eq(current, &flight)) {
+            map.remove(&key);
+        }
+        return value;
+    }
+    let mut result = flight.result.lock().unwrap_or_else(|e| e.into_inner());
+    while result.is_none() {
+        result = flight.ready.wait(result).unwrap_or_else(|e| e.into_inner());
+    }
+    result.clone().expect("flight result was published")
+}
+
 struct Inner {
     data_dir: PathBuf,
     cache: Cache,
     bilibili: Bilibili,
-    lx: LxMusic,
+    lx: Arc<LxMusic>,
     music_playlists: MusicPlaylists,
     queue: Queue,
     library: Library,
     cover_client: reqwest::blocking::Client,
+    inflight: Mutex<HashMap<String, Arc<Flight<Result<ResolveResponse, String>>>>>,
 }
 
 /// Public handle to the Rust core. Cheap to clone (Arc inside).
@@ -76,11 +120,12 @@ impl Core {
                 data_dir,
                 cache,
                 bilibili: Bilibili::new(),
-                lx: LxMusic::new(),
+                lx: Arc::new(LxMusic::new()),
                 music_playlists: MusicPlaylists::new(),
                 queue,
                 library,
                 cover_client,
+                inflight: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -158,7 +203,7 @@ impl Core {
         match source.as_str() {
             "local" => self.resolve_local(input),
             "bilibili" => self.resolve_bilibili(input),
-            other if is_lx_platform(other) => self.resolve_lx(input),
+            other if is_lx_platform(other) => self.resolve_lx_coalesced(input),
             other => Err(format!("不支持的平台: {other}")),
         }
     }
@@ -257,10 +302,33 @@ impl Core {
 
     /// Resolve a track through the LX Music compatible source chain.
     ///
-    /// Candidates come from the HYW aggregated resolver first, then platform
-    /// fallbacks. Every candidate is downloaded and duration-checked so trial
-    /// clips (30s/60s) are skipped whenever a full-length source is available.
+    /// Resolve concurrently, validate downloaded bytes, and skip trial clips
+    /// whenever a full-length source is available.
     fn resolve_lx(&self, input: &Track) -> Result<ResolveResponse, String> {
+        self.resolve_lx_inner(input)
+    }
+
+    fn resolve_lx_coalesced(&self, input: &Track) -> Result<ResolveResponse, String> {
+        let source = normalize_source(&input.source);
+        if !is_lx_platform(&source) {
+            return Err(format!("不支持的平台: {}", input.source));
+        }
+        if input.id.trim().is_empty() {
+            return Err("曲目缺少平台 ID".into());
+        }
+        let key = format!("{source}:{}", input.id);
+        if self.inner.cache.find_audio(&key).is_some() {
+            return self.resolve_lx(input);
+        }
+        single_flight(&self.inner.inflight, key, || {
+            match catch_unwind(AssertUnwindSafe(|| self.resolve_lx(input))) {
+                Ok(result) => result,
+                Err(_) => Err("音源解析内部错误".into()),
+            }
+        })
+    }
+
+    fn resolve_lx_inner(&self, input: &Track) -> Result<ResolveResponse, String> {
         let source = normalize_source(&input.source);
         if !is_lx_platform(&source) {
             return Err(format!("不支持的平台: {}", input.source));
@@ -313,15 +381,38 @@ impl Core {
             });
         }
 
-        let candidates = self.inner.lx.resolve(&track)?;
+        // Providers, URL lookup and audio downloads run independently. The first
+        // complete, duration-validated stream wins; a slow provider must not hold
+        // up a healthy one. Only this thread writes the winner to the cache.
         let expected = track.duration_ms.max(0);
+        let deadline = Instant::now() + Duration::from_secs(16);
+        let (tx, rx) = mpsc::channel();
+        let mut outstanding = self.inner.lx.start_resolution(&track, tx.clone())?;
+        let mut seen_urls = HashSet::new();
         let mut errors: Vec<String> = Vec::new();
         let mut preview_fallback: Option<(Vec<u8>, LxStream, i64, String)> = None;
-        for stream in candidates {
-            match self.inner.lx.download(&stream.url) {
-                Ok(bytes) => {
-                    let ext = sniff_audio_ext(&bytes).to_string();
-                    let actual = probe_bytes_duration_ms(&bytes, &ext).unwrap_or(0);
+        let mut timed_out = false;
+        while outstanding > 0 {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                timed_out = true;
+                break;
+            }
+            match rx.recv_timeout(remaining) {
+                Ok(ResolveEvent::Provider(outcome)) => {
+                    outstanding -= 1;
+                    errors.extend(outcome.errors);
+                    for stream in outcome.candidates {
+                        // The same CDN URL can arrive from more than one backup.
+                        if !seen_urls.insert(stream.url.clone()) {
+                            continue;
+                        }
+                        outstanding += 1;
+                        self.inner.lx.download_async(tx.clone(), stream);
+                    }
+                }
+                Ok(ResolveEvent::Downloaded { stream, bytes, duration_ms: actual, ext }) => {
+                    outstanding -= 1;
                     let is_preview = stream.preview_hint
                         || (expected >= 100_000 && actual > 0 && actual <= 80_000)
                         || (expected > 0 && actual > 0 && actual * 100 < expected * 65);
@@ -333,15 +424,26 @@ impl Core {
                     }
                     return self.finish_lx_stream(&track, &key, bytes, stream, actual, ext, false, None);
                 }
-                Err(e) => errors.push(format!(
-                    "{}: {e}",
-                    if stream.source_name.trim().is_empty() {
-                        "未知音源"
-                    } else {
-                        stream.source_name.trim()
-                    }
-                )),
+                Ok(ResolveEvent::DownloadFailed { stream, error }) => {
+                    outstanding -= 1;
+                    errors.push(format!(
+                        "{}: {error}",
+                        if stream.source_name.trim().is_empty() {
+                            "未知音源"
+                        } else {
+                            stream.source_name.trim()
+                        }
+                    ));
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    timed_out = true;
+                    break;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
+        }
+        if timed_out {
+            errors.push("部分音源响应超时（16 秒）".into());
         }
         if let Some((bytes, stream, actual, ext)) = preview_fallback {
             let notice = format!(
@@ -1097,6 +1199,48 @@ pub extern "C" fn aura_cache_clear(core: *mut AuraCore, what: *const c_char) -> 
         let what = arg(what)?;
         Ok(c.cache_clear(&what))
     })
+}
+
+#[cfg(test)]
+mod resolve_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Barrier;
+
+    #[test]
+    fn concurrent_callers_share_one_resolution_and_later_callers_can_retry() {
+        let slots: Arc<Mutex<HashMap<String, Arc<Flight<String>>>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let barrier = Arc::new(Barrier::new(4));
+        let mut workers = Vec::new();
+        for _ in 0..4 {
+            let slots = Arc::clone(&slots);
+            let calls = Arc::clone(&calls);
+            let barrier = Arc::clone(&barrier);
+            workers.push(std::thread::spawn(move || {
+                barrier.wait();
+                single_flight(&slots, "qq:mid".into(), || {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(120));
+                    "resolved".to_string()
+                })
+            }));
+        }
+        for worker in workers {
+            assert_eq!(worker.join().unwrap(), "resolved");
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(slots.lock().unwrap().is_empty());
+        assert_eq!(
+            single_flight(&slots, "qq:mid".into(), || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                "retried".to_string()
+            }),
+            "retried"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
 }
 
 #[allow(dead_code)]

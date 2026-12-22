@@ -1,4 +1,4 @@
-#if DEBUG
+#if DEBUG || AURA_BENCH
 import AppKit
 import Foundation
 
@@ -302,6 +302,39 @@ extension AppModel {
             mainWindow()?.performClose(nil)
             try? await Task.sleep(nanoseconds: 5_000_000_000)
             log("window_quit stillAliveAfterLastWindowClosed")
+
+        case "prefetch_switch":
+            guard let path = ProcessInfo.processInfo.environment["AURA_PREFETCH_TRACKS"],
+                  let raw = try? Data(contentsOf: URL(fileURLWithPath: path)),
+                  let tracks = try? JSONDecoder().decode([Track].self, from: raw),
+                  tracks.count >= 2 else { return log("prefetch_switch invalid fixtures") }
+            let started = Date()
+            playContext(tracks, startingAt: 0)
+            while isResolving { try? await Task.sleep(nanoseconds: 20_000_000) }
+            let coldMs = Int(Date().timeIntervalSince(started) * 1000)
+            log("prefetch cold_ms=\(coldMs) cached=\(resolved?.cached ?? false) quality=\(resolved?.quality ?? "-") preview=\(resolved?.preview ?? true) error=\(playbackError ?? "-")")
+            log("prefetch started_key=\(prefetchKey ?? "-") active=\(prefetchTask != nil) target=\(tracks[1].title)")
+            let delay = Double(ProcessInfo.processInfo.environment["AURA_PREFETCH_SWITCH_DELAY_MS"] ?? "") ?? -1
+            if delay >= 0 {
+                try? await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000)
+            } else {
+                let deadline = Date().addingTimeInterval(28)
+                while prefetchTask != nil && Date() < deadline {
+                    try? await Task.sleep(nanoseconds: 50_000_000)
+                }
+            }
+            let remainMs = prefetchTask == nil ? 0 : Int(Date().timeIntervalSince(started) * 1000) - coldMs
+            let switchStarted = Date()
+            next()
+            while isResolving { try? await Task.sleep(nanoseconds: 20_000_000) }
+            let switchMs = Int(Date().timeIntervalSince(switchStarted) * 1000)
+            log("prefetch switch_ms=\(switchMs) after_cold_ms=\(remainMs) cached=\(resolved?.cached ?? false) quality=\(resolved?.quality ?? "-") preview=\(resolved?.preview ?? true) key=\(resolved?.track.key ?? "-") error=\(playbackError ?? "-")")
+            await waitForResolution()
+            log("prefetch ready engine_duration=\(String(format: "%.2f", engine.duration))")
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            log("prefetch next_key=\(prefetchKey ?? "-") active=\(prefetchTask != nil)")
+            fflush(stdout)
+            NSApp.terminate(nil)
 
         default:
             log("unknown scenario")

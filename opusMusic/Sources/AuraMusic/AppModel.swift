@@ -78,6 +78,9 @@ final class AppModel {
     @ObservationIgnored var toastTask: Task<Void, Never>?
     @ObservationIgnored var artworkPollTask: Task<Void, Never>?
     @ObservationIgnored var lyricsToken = UUID()
+    @ObservationIgnored var prefetchTask: Task<Void, Never>?
+    @ObservationIgnored var prefetchKey: String?
+    @ObservationIgnored var prefetchDoneKeys: Set<String> = []
 
     // Navigation & library
     var destination: Destination = .home
@@ -164,11 +167,15 @@ final class AppModel {
             loadLyrics(for: bestTrack(for: current))
         }
 
-        Task { await startup() }
-#if DEBUG
+#if DEBUG || AURA_BENCH
+        // Demo fixtures own their data and must not race bootstrap's queue updates.
         if let scenario = ProcessInfo.processInfo.environment["AURA_DEMO"], !scenario.isEmpty {
             Task { [weak self] in await self?.runDemoScenario(scenario) }
+        } else {
+            Task { await startup() }
         }
+#else
+        Task { await startup() }
 #endif
     }
 
@@ -269,6 +276,35 @@ final class AppModel {
         await Task.detached(priority: .userInitiated, operation: work).value
     }
 
+    // MARK: - Upcoming audio prefetch
+
+    /// Warm the first upcoming network track while the current one plays.
+    /// One low-priority job at a time; results only populate Rust's cache and
+    /// never replace the current UI state, lyrics, history or Now Playing item.
+    private func prefetchUpcoming() {
+        guard prefetchTask == nil, !isResolving, playbackError == nil,
+              let current = queue.current, resolved?.track.key == current.key,
+              let upcoming = queue.upNext.first(where: { $0.key != current.key }) else { return }
+        let key = upcoming.key
+        guard ["netease", "qq", "kugou", "kuwo", "migu"].contains(upcoming.source.lowercased()),
+              !prefetchDoneKeys.contains(key) else { return }
+        let target = bestTrack(for: upcoming)
+        prefetchKey = key
+        prefetchTask = Task { [weak self] in
+            let _ = await Task.detached(priority: .utility) {
+                CoreBridge.shared.resolve(target)
+            }.value
+            guard let self else { return }
+            // Remember failures too so a bad source does not retry in a loop;
+            // an explicit play can still resolve it again.
+            self.prefetchDoneKeys.insert(key)
+            self.prefetchKey = nil
+            self.prefetchTask = nil
+            // Queue edits may have changed the upcoming track while we worked.
+            self.prefetchUpcoming()
+        }
+    }
+
     // MARK: - Playback
 
     /// Replaces the queue with `tracks` and starts at `index`.
@@ -346,6 +382,8 @@ final class AppModel {
                 )
                 self.pushNowPlaying(track: playable, elapsed: 0, playing: autoplay)
                 self.recordPlay(playable)
+                self.prefetchDoneKeys.remove(track.key)
+                self.prefetchUpcoming()
                 if response.preview {
                     self.showToast(response.notice ?? "当前为试听片段", icon: "ear")
                 } else if let notice = response.notice {
@@ -552,6 +590,7 @@ final class AppModel {
         queue = q
         showToast("将在下一首播放", icon: "text.line.first.and.arrowtriangle.forward")
         if wasIdle { pushNowPlaying(track: t, elapsed: 0, playing: false) }
+        prefetchUpcoming()
     }
 
     func enqueue(_ track: Track) {
@@ -561,6 +600,7 @@ final class AppModel {
         queue = q
         showToast("已添加到播放队列", icon: "text.append")
         if wasIdle { pushNowPlaying(track: t, elapsed: 0, playing: false) }
+        prefetchUpcoming()
     }
 
     func removeQueueTrack(at index: Int) {
@@ -573,6 +613,7 @@ final class AppModel {
         } else if q.current?.key != oldKey {
             startCurrent(autoplay: wasPlaying)
         }
+        prefetchUpcoming()
     }
 
     /// Cancels any in-flight resolve/lyric loads and clears playback state.
@@ -598,6 +639,7 @@ final class AppModel {
         guard from != to else { return }
         guard case .success(let q) = bridge.queueMoveUpcoming(from: from, to: to) else { return }
         queue = q
+        prefetchUpcoming()
     }
 
     func toggleShuffle() {
@@ -605,6 +647,7 @@ final class AppModel {
         guard case .success(let q) = bridge.queueSetShuffle(newValue) else { return }
         queue = q
         showToast(newValue ? "随机播放已开启" : "随机播放已关闭", icon: "shuffle")
+        prefetchUpcoming()
     }
 
     func cycleRepeat() {
@@ -858,6 +901,10 @@ final class AppModel {
             switch result {
             case .success(let stats):
                 self.cacheStats = stats
+                if what == "audio" || what == "all" {
+                    self.prefetchDoneKeys.removeAll()
+                    self.prefetchUpcoming()
+                }
                 let label: String
                 switch what {
                 case "audio": label = "音频缓存"
