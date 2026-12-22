@@ -345,6 +345,27 @@ pub fn sniff_audio_ext(bytes: &[u8]) -> &'static str {
     "m4a"
 }
 
+/// Basic magic-byte check to reject HTML error pages or truncated responses
+/// before caching downloaded bytes as audio.
+pub fn looks_like_audio(bytes: &[u8]) -> bool {
+    if bytes.len() < 16 {
+        return false;
+    }
+    if bytes.starts_with(b"ID3") || bytes.starts_with(b"fLaC") || bytes.starts_with(b"OggS") {
+        return true;
+    }
+    if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        return true;
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
+        return true;
+    }
+    if bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0 {
+        return true;
+    }
+    false
+}
+
 pub fn sniff_image_ext(bytes: &[u8], content_type: &str) -> &'static str {
     if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
         return "jpg";

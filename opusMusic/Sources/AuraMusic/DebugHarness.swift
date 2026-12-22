@@ -336,6 +336,79 @@ extension AppModel {
             fflush(stdout)
             NSApp.terminate(nil)
 
+        case "autoskip_failure":
+            // Self-contained end-to-end verification of playback auto-skip:
+            // missing local files fail deterministically without network access,
+            // while silent WAVs exercise real AVPlayer loading & playback.
+            func makeSilentWav(_ name: String) -> URL {
+                let seconds: UInt32 = 3
+                let sampleRate: UInt32 = 8_000
+                let dataSize = seconds * sampleRate * 2
+                func append<T: FixedWidthInteger>(_ value: T, to data: inout Data) {
+                    var little = value.littleEndian
+                    withUnsafeBytes(of: &little) { data.append(contentsOf: $0) }
+                }
+                var wav = Data()
+                wav.append(contentsOf: Array("RIFF".utf8))
+                append(UInt32(36) + dataSize, to: &wav)
+                wav.append(contentsOf: Array("WAVEfmt ".utf8))
+                append(UInt32(16), to: &wav)
+                append(UInt16(1), to: &wav)
+                append(UInt16(1), to: &wav)
+                append(sampleRate, to: &wav)
+                append(sampleRate * 2, to: &wav)
+                append(UInt16(2), to: &wav)
+                append(UInt16(16), to: &wav)
+                wav.append(contentsOf: Array("data".utf8))
+                append(dataSize, to: &wav)
+                wav.append(Data(count: Int(dataSize)))
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+                try? wav.write(to: url, options: .atomic)
+                return url
+            }
+            let wav1 = makeSilentWav("opus-autoskip-1.wav")
+            let wav2 = makeSilentWav("opus-autoskip-2.wav")
+            let bad1 = Track(id: "/nonexistent/opus-missing-1.mp3", source: "local", title: "缺失曲目1", artist: "测试", localPath: "/nonexistent/opus-missing-1.mp3")
+            let bad2 = Track(id: "/nonexistent/opus-missing-2.mp3", source: "local", title: "缺失曲目2", artist: "测试", localPath: "/nonexistent/opus-missing-2.mp3")
+            let good1 = Track(id: wav1.path, source: "local", title: "正常曲目1", artist: "测试", durationMs: 3000, localPath: wav1.path)
+            let good2 = Track(id: wav2.path, source: "local", title: "正常曲目2", artist: "测试", durationMs: 3000, localPath: wav2.path)
+
+            // 1) Forward auto-skip past two unplayable tracks into a valid track.
+            playContext([bad1, bad2, good1], startingAt: 0)
+            for _ in 0..<80 {
+                if !isResolving && engine.isPlaying && queue.currentIndex == 2 && engine.duration > 0 { break }
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+            log("autoskip_forward idx=\(queue.currentIndex ?? -1) title=\(queue.current?.title ?? "-") playing=\(engine.isPlaying) error=\(playbackError ?? "-") dur=\(String(format: "%.2f", engine.duration))")
+
+            // 2) Backward auto-skip when pressing Previous lands on an unplayable track.
+            playContext([good1, bad1, good2], startingAt: 2)
+            for _ in 0..<80 {
+                if !isResolving && engine.isPlaying && queue.currentIndex == 2 && engine.duration > 0 { break }
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+            previous()
+            for _ in 0..<80 {
+                if !isResolving && engine.isPlaying && queue.currentIndex == 0 && engine.duration > 0 { break }
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+            log("autoskip_backward idx=\(queue.currentIndex ?? -1) title=\(queue.current?.title ?? "-") playing=\(engine.isPlaying) error=\(playbackError ?? "-")")
+
+            // 3) All-unplayable queue with repeat=all must stop cleanly without looping.
+            if case .success(let q) = bridge.queueSetRepeat("all") { queue = q }
+            playContext([bad1, bad2], startingAt: 0)
+            for _ in 0..<80 {
+                if !isResolving && playbackError != nil { break }
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            log("autoskip_all_bad idx=\(queue.currentIndex ?? -1) playing=\(engine.isPlaying) wants=\(wantsPlayback) hasError=\(playbackError != nil) toast=\(toast?.text ?? "-")")
+
+            try? FileManager.default.removeItem(at: wav1)
+            try? FileManager.default.removeItem(at: wav2)
+            fflush(stdout)
+            NSApp.terminate(nil)
+
         default:
             log("unknown scenario")
         }

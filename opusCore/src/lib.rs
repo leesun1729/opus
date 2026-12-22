@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
-use crate::adapters::bilibili::Bilibili;
+use crate::adapters::bilibili::{Bilibili, FallbackAudio};
 use crate::adapters::lx::{is_lx_platform, LxMusic, LxStream, ResolveEvent};
 use crate::adapters::music_playlists::MusicPlaylists;
 use crate::adapters::referer_for_url;
@@ -202,7 +202,7 @@ impl Core {
         let source = normalize_source(&input.source);
         match source.as_str() {
             "local" => self.resolve_local(input),
-            "bilibili" => self.resolve_bilibili(input),
+            "bilibili" => self.resolve_bilibili_coalesced(input),
             other if is_lx_platform(other) => self.resolve_lx_coalesced(input),
             other => Err(format!("不支持的平台: {other}")),
         }
@@ -240,63 +240,208 @@ impl Core {
         })
     }
 
+    fn resolve_bilibili_coalesced(&self, input: &Track) -> Result<ResolveResponse, String> {
+        if input.id.trim().is_empty() {
+            return Err("曲目缺少 Bilibili 视频 ID".into());
+        }
+        let key = format!("bilibili:{}", input.id);
+        if self.inner.cache.find_audio(&key).is_some() {
+            return self.resolve_bilibili(input);
+        }
+        single_flight(&self.inner.inflight, key, || {
+            match catch_unwind(AssertUnwindSafe(|| self.resolve_bilibili(input))) {
+                Ok(result) => result,
+                Err(_) => Err("音源解析内部错误".into()),
+            }
+        })
+    }
+
     fn resolve_bilibili(&self, input: &Track) -> Result<ResolveResponse, String> {
-        let stream = self.inner.bilibili.resolve_stream(&input.id)?;
-        let info = &stream.info;
-        let is_part = input.id.contains(':');
         let mut track = input.clone();
         track.source = "bilibili".into();
-        if !is_part || track.title.trim().is_empty() {
-            track.title = info.title.clone();
-        }
-        if track.artist.trim().is_empty() {
-            track.artist = info.artist.clone();
-        }
-        if track.cover_url.trim().is_empty() {
-            track.cover_url = info.cover_url.clone();
-        } else {
-            track.cover_url = normalize_url(&track.cover_url);
-        }
-        let actual_duration = if stream.duration_ms > 0 { stream.duration_ms } else { info.duration_ms };
-        if !is_part || track.duration_ms <= 0 {
-            track.duration_ms = actual_duration;
-        }
-        track.preview = false;
+        track.cover_url = normalize_url(&track.cover_url);
         let key = track.key();
         let cache = &self.inner.cache;
 
         if let Some(path) = cache.find_audio(&key) {
-            let ext = file_ext(&path, "m4a");
-            let peaks = waveform_for(cache, &key, &path);
-            return Ok(ResolveResponse {
-                duration_ms: if track.duration_ms > 0 { track.duration_ms } else { actual_duration },
-                local_path: path.to_string_lossy().to_string(),
-                preview: false,
-                quality: stream.quality,
-                bitrate: stream.bitrate,
-                format: ext,
-                waveform: peaks,
-                cached: true,
-                notice: None,
-                track,
-            });
+            return Ok(self.cached_resolve_response(track, &key, path, "Bilibili"));
         }
 
-        let bytes = self.inner.bilibili.download(&stream.url, &stream.backups, &stream.referer)?;
-        let ext = sniff_audio_ext(&bytes).to_string();
-        let path = cache.write_audio(&key, &bytes, &ext)?;
-        let peaks = waveform_for(cache, &key, &path);
-        Ok(ResolveResponse {
-            track: track.clone(),
+        let direct_attempt = self.inner.bilibili.resolve_stream(&input.id).and_then(|stream| {
+            let bytes = self
+                .inner
+                .bilibili
+                .download(&stream.url, &stream.backups, &stream.referer)?;
+            Ok((stream, bytes))
+        });
+
+        match direct_attempt {
+            Ok((stream, bytes)) => {
+                let info = &stream.info;
+                let is_part = input.id.contains(':');
+                if !is_part || track.title.trim().is_empty() {
+                    track.title = info.title.clone();
+                }
+                if track.artist.trim().is_empty() {
+                    track.artist = info.artist.clone();
+                }
+                if track.cover_url.trim().is_empty() {
+                    track.cover_url = info.cover_url.clone();
+                }
+                let ext = sniff_audio_ext(&bytes).to_string();
+                let probed = crate::metadata::probe_bytes_duration_ms(&bytes, &ext).unwrap_or(0);
+                let actual_duration = if probed > 0 {
+                    probed
+                } else if stream.duration_ms > 0 {
+                    stream.duration_ms
+                } else {
+                    info.duration_ms
+                };
+                if !is_part || track.duration_ms <= 0 {
+                    track.duration_ms = actual_duration;
+                }
+                track.preview = false;
+                let path = cache.write_audio(&key, &bytes, &ext)?;
+                let peaks = waveform_for(cache, &key, &path);
+                let duration_ms = if actual_duration > 0 { actual_duration } else { track.duration_ms };
+                let bitrate = stream.bitrate.map(|b| if b > 0 && b < 10_000 { b * 1000 } else { b });
+                let meta = CachedAudioMeta {
+                    quality: stream.quality.clone(),
+                    bitrate,
+                    duration_ms,
+                    format: ext.clone(),
+                    preview: false,
+                    notice: String::new(),
+                    source_name: format!("B站·{}", info.bvid),
+                };
+                cache.save_audio_meta(&key, &meta);
+                Ok(ResolveResponse {
+                    track,
+                    local_path: path.to_string_lossy().to_string(),
+                    duration_ms,
+                    preview: false,
+                    quality: stream.quality,
+                    bitrate: stream.bitrate,
+                    format: ext,
+                    waveform: peaks,
+                    cached: false,
+                    notice: None,
+                })
+            }
+            Err(primary_err) => {
+                if !track.title.trim().is_empty() {
+                    if let Ok(audio) =
+                        self.inner
+                            .bilibili
+                            .resolve_fallback(&track, Some(&input.id), Duration::from_secs(12))
+                    {
+                        return self.finish_bilibili_fallback(
+                            &track,
+                            &key,
+                            audio,
+                            "原视频暂不可用，已通过 B站匹配替代音源".into(),
+                        );
+                    }
+                }
+                Err(primary_err)
+            }
+        }
+    }
+
+    fn cached_resolve_response(
+        &self,
+        mut track: Track,
+        key: &str,
+        path: PathBuf,
+        default_quality: &str,
+    ) -> ResolveResponse {
+        let cache = &self.inner.cache;
+        let ext = file_ext(&path, "m4a");
+        let peaks = waveform_for(cache, key, &path);
+        let meta = cache.load_audio_meta(key).unwrap_or_default();
+        let duration_ms = if meta.duration_ms > 0 { meta.duration_ms } else { track.duration_ms };
+        if duration_ms > 0 {
+            track.duration_ms = duration_ms;
+        }
+        let preview = meta.preview;
+        track.preview = preview;
+        let notice = if meta.notice.trim().is_empty() {
+            None
+        } else {
+            Some(meta.notice.clone())
+        };
+        let quality = if meta.quality.trim().is_empty() {
+            default_quality.to_string()
+        } else {
+            meta.quality.clone()
+        };
+        let format = if meta.format.trim().is_empty() {
+            ext
+        } else {
+            meta.format.clone()
+        };
+        ResolveResponse {
+            track,
             local_path: path.to_string_lossy().to_string(),
-            duration_ms: if actual_duration > 0 { actual_duration } else { track.duration_ms },
+            duration_ms,
+            preview,
+            quality,
+            bitrate: meta.bitrate,
+            format,
+            waveform: peaks,
+            cached: true,
+            notice,
+        }
+    }
+
+    fn finish_bilibili_fallback(
+        &self,
+        track: &Track,
+        key: &str,
+        audio: FallbackAudio,
+        notice: String,
+    ) -> Result<ResolveResponse, String> {
+        let cache = &self.inner.cache;
+        let path = cache.write_audio(key, &audio.bytes, &audio.ext)?;
+        let peaks = waveform_for(cache, key, &path);
+        let mut final_track = track.clone();
+        let duration_ms = if audio.duration_ms > 0 {
+            audio.duration_ms
+        } else {
+            final_track.duration_ms
+        };
+        if duration_ms > 0 {
+            final_track.duration_ms = duration_ms;
+        }
+        final_track.preview = false;
+        let quality = if audio.quality.trim().is_empty() {
+            "B站音源".to_string()
+        } else {
+            format!("B站 · {}", audio.quality.trim())
+        };
+        let meta = CachedAudioMeta {
+            quality: quality.clone(),
+            bitrate: audio.bitrate,
+            duration_ms,
+            format: audio.ext.clone(),
             preview: false,
-            quality: stream.quality,
-            bitrate: stream.bitrate,
-            format: ext,
+            // Only show the fallback toast on the cold rescue; subsequent cached
+            // plays stay quiet while keeping the "B站 · …" quality label.
+            notice: String::new(),
+            source_name: format!("B站·{}", audio.matched_bvid),
+        };
+        cache.save_audio_meta(key, &meta);
+        Ok(ResolveResponse {
+            track: final_track,
+            local_path: path.to_string_lossy().to_string(),
+            duration_ms,
+            preview: false,
+            quality,
+            bitrate: audio.bitrate,
+            format: audio.ext,
             waveform: peaks,
             cached: false,
-            notice: None,
+            notice: Some(notice),
         })
     }
 
@@ -343,42 +488,7 @@ impl Core {
         let cache = &self.inner.cache;
 
         if let Some(path) = cache.find_audio(&key) {
-            let ext = file_ext(&path, "m4a");
-            let peaks = waveform_for(cache, &key, &path);
-            let meta = cache.load_audio_meta(&key).unwrap_or_default();
-            let duration_ms = if meta.duration_ms > 0 { meta.duration_ms } else { track.duration_ms };
-            if duration_ms > 0 {
-                track.duration_ms = duration_ms;
-            }
-            let preview = meta.preview;
-            track.preview = preview;
-            let notice = if meta.notice.trim().is_empty() {
-                None
-            } else {
-                Some(meta.notice.clone())
-            };
-            let quality = if meta.quality.trim().is_empty() {
-                "缓存音质".to_string()
-            } else {
-                meta.quality.clone()
-            };
-            let format = if meta.format.trim().is_empty() {
-                ext
-            } else {
-                meta.format.clone()
-            };
-            return Ok(ResolveResponse {
-                track,
-                local_path: path.to_string_lossy().to_string(),
-                duration_ms,
-                preview,
-                quality,
-                bitrate: meta.bitrate,
-                format,
-                waveform: peaks,
-                cached: true,
-                notice,
-            });
+            return Ok(self.cached_resolve_response(track, &key, path, "缓存音质"));
         }
 
         // Providers, URL lookup and audio downloads run independently. The first
@@ -444,6 +554,23 @@ impl Core {
         }
         if timed_out {
             errors.push("部分音源响应超时（16 秒）".into());
+        }
+        // When primary LX providers fail or only yield a short trial clip,
+        // continue searching Bilibili for a matching full-length audio stream.
+        if !track.title.trim().is_empty() {
+            match self.inner.bilibili.resolve_fallback(&track, None, Duration::from_secs(12)) {
+                Ok(audio) => {
+                    let notice = if preview_fallback.is_some() {
+                        "原平台仅提供试听，已通过 B站获取完整音源".to_string()
+                    } else {
+                        "原平台暂无音源，已通过 B站获取音源".to_string()
+                    };
+                    return self.finish_bilibili_fallback(&track, &key, audio, notice);
+                }
+                Err(bili_err) => {
+                    errors.push(format!("B站备用: {bili_err}"));
+                }
+            }
         }
         if let Some((bytes, stream, actual, ext)) = preview_fallback {
             let notice = format!(
@@ -1240,6 +1367,48 @@ mod resolve_tests {
             "retried"
         );
         assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn bilibili_cache_hit_serves_offline_without_network() {
+        let dir = std::env::temp_dir().join(format!("aura_bili_cache_test_{}", now_millis()));
+        let core = Core::new(dir.clone());
+        let track = Track {
+            id: "BV1offline0000".into(),
+            source: "bilibili".into(),
+            title: "缓存测试曲目".into(),
+            artist: "测试艺人".into(),
+            album: String::new(),
+            duration_ms: 180_000,
+            cover_url: String::new(),
+            local_path: None,
+            artwork_path: None,
+            preview: false,
+            play_count: None,
+            extra: None,
+        };
+        let mut fake_mp3 = b"ID3\x04\x00\x00\x00\x00\x00\x00".to_vec();
+        fake_mp3.resize(4096, 0);
+        let key = track.key();
+        core.inner.cache.write_audio(&key, &fake_mp3, "mp3").unwrap();
+        core.inner.cache.save_audio_meta(
+            &key,
+            &CachedAudioMeta {
+                quality: "192 kbps".into(),
+                bitrate: Some(192_000),
+                duration_ms: 181_000,
+                format: "mp3".into(),
+                preview: false,
+                notice: String::new(),
+                source_name: "B站·BV1offline0000".into(),
+            },
+        );
+        let resolved = core.resolve(&track).unwrap();
+        assert!(resolved.cached);
+        assert_eq!(resolved.quality, "192 kbps");
+        assert_eq!(resolved.duration_ms, 181_000);
+        assert_eq!(resolved.track.key(), key);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

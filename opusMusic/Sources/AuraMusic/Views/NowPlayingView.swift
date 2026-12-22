@@ -310,6 +310,7 @@ struct NowPlayingView: View {
             if resolved.cached { parts.append("已缓存") }
             if !parts.isEmpty { return parts.joined(separator: " · ") }
         }
+        if model.playbackError != nil { return "暂无可用音源" }
         if track.preview { return "试听" }
         return track.sourceLabel
     }

@@ -18,11 +18,13 @@ final class PlayerEngine {
     @ObservationIgnored private var endObserver: NSObjectProtocol?
     @ObservationIgnored private var failureObserver: NSObjectProtocol?
     @ObservationIgnored private var itemObservation: NSKeyValueObservation?
+    @ObservationIgnored private var currentItemId: ObjectIdentifier?
     @ObservationIgnored private var tickObservers: [UUID: (Double, Double) -> Void] = [:]
 
     @ObservationIgnored var onTrackEnded: (() -> Void)?
     @ObservationIgnored var onTick: ((Double, Double) -> Void)?
     @ObservationIgnored var onFailure: ((String) -> Void)?
+    @ObservationIgnored var onReadyToPlay: (() -> Void)?
     @ObservationIgnored var onVolumeChanged: ((Double) -> Void)?
 
     private(set) var itemKey: String?
@@ -52,8 +54,12 @@ final class PlayerEngine {
             forName: AVPlayerItem.didPlayToEndTimeNotification,
             object: nil,
             queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.handleTrackEnded() }
+        ) { [weak self] notification in
+            let itemId = (notification.object as? AVPlayerItem).map(ObjectIdentifier.init)
+            Task { @MainActor [weak self] in
+                guard let self, let itemId, itemId == self.currentItemId else { return }
+                self.handleTrackEnded()
+            }
         }
 
         failureObserver = NotificationCenter.default.addObserver(
@@ -61,12 +67,14 @@ final class PlayerEngine {
             object: nil,
             queue: .main
         ) { [weak self] notification in
+            let itemId = (notification.object as? AVPlayerItem).map(ObjectIdentifier.init)
             let message = (notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?.localizedDescription
             let text = message ?? "播放意外中断"
             Task { @MainActor [weak self] in
-                self?.loadState = .failed(text)
-                self?.isPlaying = false
-                self?.onFailure?(text)
+                guard let self, let itemId, itemId == self.currentItemId else { return }
+                self.loadState = .failed(text)
+                self.isPlaying = false
+                self.onFailure?(text)
             }
         }
     }
@@ -96,6 +104,8 @@ final class PlayerEngine {
     func load(url: URL, key: String, autoplay: Bool, durationHint: Double) {
         itemObservation = nil
         let item = AVPlayerItem(url: url)
+        let itemId = ObjectIdentifier(item)
+        currentItemId = itemId
         itemKey = key
         currentTime = 0
         duration = durationHint > 0 ? durationHint : 0
@@ -106,7 +116,8 @@ final class PlayerEngine {
             let seconds = observed.duration.seconds
             let errorText = observed.error?.localizedDescription ?? ""
             Task { @MainActor [weak self] in
-                self?.itemStatusChanged(rawStatus: rawStatus, itemDuration: seconds, errorText: errorText)
+                guard let self, itemId == self.currentItemId else { return }
+                self.itemStatusChanged(rawStatus: rawStatus, itemDuration: seconds, errorText: errorText)
             }
         }
 
@@ -133,6 +144,7 @@ final class PlayerEngine {
             if itemDuration.isFinite && itemDuration > 0 {
                 duration = itemDuration
             }
+            onReadyToPlay?()
         default:
             break
         }
@@ -178,6 +190,7 @@ final class PlayerEngine {
 
     func stop() {
         itemObservation = nil
+        currentItemId = nil
         player.pause()
         player.replaceCurrentItem(with: nil)
         isPlaying = false

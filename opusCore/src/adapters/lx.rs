@@ -1440,22 +1440,7 @@ fn format_from_url(url: &str) -> String {
 }
 
 fn looks_like_audio(bytes: &[u8]) -> bool {
-    if bytes.len() < 16 {
-        return false;
-    }
-    if bytes.starts_with(b"ID3") || bytes.starts_with(b"fLaC") || bytes.starts_with(b"OggS") {
-        return true;
-    }
-    if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
-        return true;
-    }
-    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
-        return true;
-    }
-    if bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0 {
-        return true;
-    }
-    false
+    crate::cache::looks_like_audio(bytes)
 }
 
 fn kuwo_clean(raw: &str) -> String {

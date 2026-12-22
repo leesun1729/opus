@@ -70,6 +70,18 @@ final class AppModel {
         let icon: String
     }
 
+    enum SkipDirection {
+        case forward
+        case backward
+    }
+
+    struct QueueSlot: Hashable {
+        let index: Int?
+        let key: String
+    }
+
+    private static let maxConsecutiveAutoSkips = 20
+
     @ObservationIgnored let engine = PlayerEngine()
     @ObservationIgnored let bridge = CoreBridge.shared
     @ObservationIgnored let settings = AppSettings.shared
@@ -81,6 +93,9 @@ final class AppModel {
     @ObservationIgnored var prefetchTask: Task<Void, Never>?
     @ObservationIgnored var prefetchKey: String?
     @ObservationIgnored var prefetchDoneKeys: Set<String> = []
+    @ObservationIgnored var wantsPlayback = false
+    @ObservationIgnored var autoSkipVisited: Set<QueueSlot> = []
+    @ObservationIgnored var autoSkipCount = 0
 
     // Navigation & library
     var destination: Destination = .home
@@ -140,10 +155,9 @@ final class AppModel {
         }
         engine.onTrackEnded = { [weak self] in self?.trackDidEnd() }
         engine.onTick = { [weak self] current, duration in self?.timeDidUpdate(current, duration) }
+        engine.onReadyToPlay = { [weak self] in self?.resetAutoSkip() }
         engine.onFailure = { [weak self] message in
-            guard let self else { return }
-            self.playbackError = message
-            self.showToast("播放出错：\(message)", icon: "exclamationmark.triangle.fill")
+            self?.handleEngineFailure(message)
         }
 
         let np = NowPlayingCenter.shared
@@ -286,7 +300,7 @@ final class AppModel {
               let current = queue.current, resolved?.track.key == current.key,
               let upcoming = queue.upNext.first(where: { $0.key != current.key }) else { return }
         let key = upcoming.key
-        guard ["netease", "qq", "kugou", "kuwo", "migu"].contains(upcoming.source.lowercased()),
+        guard ["bilibili", "netease", "qq", "kugou", "kuwo", "migu"].contains(upcoming.source.lowercased()),
               !prefetchDoneKeys.contains(key) else { return }
         let target = bestTrack(for: upcoming)
         prefetchKey = key
@@ -350,8 +364,19 @@ final class AppModel {
         }
     }
 
-    func startCurrent(autoplay: Bool) {
+    func startCurrent(
+        autoplay: Bool,
+        skipDirection: SkipDirection = .forward,
+        preserveSkipState: Bool = false
+    ) {
         guard let track = queue.current else { return }
+        if !preserveSkipState {
+            resetAutoSkip()
+        }
+        if autoplay {
+            wantsPlayback = true
+        }
+        let currentSlotIndex = queue.currentIndex
         let token = UUID()
         loadToken = token
         pendingTrackKey = track.key
@@ -369,6 +394,7 @@ final class AppModel {
             guard self.loadToken == token else { return }
             self.isResolving = false
             self.pendingTrackKey = nil
+            let shouldPlay = autoplay && self.wantsPlayback
             switch result {
             case .success(let response):
                 self.resolved = response
@@ -377,10 +403,10 @@ final class AppModel {
                 self.engine.load(
                     url: URL(fileURLWithPath: response.localPath),
                     key: track.key,
-                    autoplay: autoplay,
+                    autoplay: shouldPlay,
                     durationHint: Double(response.durationMs) / 1000.0
                 )
-                self.pushNowPlaying(track: playable, elapsed: 0, playing: autoplay)
+                self.pushNowPlaying(track: playable, elapsed: 0, playing: shouldPlay)
                 self.recordPlay(playable)
                 self.prefetchDoneKeys.remove(track.key)
                 self.prefetchUpcoming()
@@ -390,11 +416,125 @@ final class AppModel {
                     self.showToast(notice, icon: "info.circle.fill")
                 }
             case .failure(let error):
-                self.playbackError = error.message
-                self.engine.stop()
-                self.showToast("无法播放：\(error.message)", icon: "exclamationmark.triangle.fill")
+                if shouldPlay {
+                    self.handlePlaybackFailure(
+                        failedTrack: track,
+                        failedIndex: currentSlotIndex,
+                        errorMessage: error.message,
+                        direction: skipDirection
+                    )
+                } else {
+                    self.playbackError = error.message
+                    self.engine.stop()
+                    self.pushNowPlaying(track: track, elapsed: 0, playing: false)
+                    self.showToast("无法播放：\(error.message)", icon: "exclamationmark.triangle.fill")
+                }
             }
         }
+    }
+
+    private func resetAutoSkip() {
+        autoSkipVisited.removeAll()
+        autoSkipCount = 0
+    }
+
+    private func handleEngineFailure(_ message: String) {
+        guard let current = queue.current else {
+            playbackError = message
+            wantsPlayback = false
+            showToast("播放出错：\(message)", icon: "exclamationmark.triangle.fill")
+            return
+        }
+        if wantsPlayback && engine.itemKey == current.key {
+            handlePlaybackFailure(
+                failedTrack: current,
+                failedIndex: queue.currentIndex,
+                errorMessage: message,
+                direction: .forward
+            )
+        } else {
+            playbackError = message
+            pushNowPlaying(track: currentTrack ?? current, elapsed: 0, playing: false)
+            showToast("播放出错：\(message)", icon: "exclamationmark.triangle.fill")
+        }
+    }
+
+    /// When active playback hits an unplayable track (even after Bilibili
+    /// fallback), advance past it automatically instead of pausing dead.
+    /// Tracks visited queue slots and caps consecutive skips so offline or
+    /// all-broken playlists terminate cleanly without looping.
+    private func handlePlaybackFailure(
+        failedTrack: Track,
+        failedIndex: Int?,
+        errorMessage: String,
+        direction: SkipDirection
+    ) {
+        autoSkipVisited.insert(QueueSlot(index: failedIndex, key: failedTrack.key))
+        autoSkipCount += 1
+
+        func stopAfterFailure(toastText: String) {
+            let trackForNowPlaying = queue.current ?? failedTrack
+            resetAutoSkip()
+            wantsPlayback = false
+            playbackError = errorMessage
+            engine.stop()
+            pushNowPlaying(track: trackForNowPlaying, elapsed: 0, playing: false)
+            showToast(toastText, icon: "exclamationmark.triangle.fill")
+        }
+
+        if queue.total <= 1 {
+            stopAfterFailure(toastText: "「\(failedTrack.title)」暂无可用音源")
+            return
+        }
+        if autoSkipCount >= Self.maxConsecutiveAutoSkips {
+            stopAfterFailure(toastText: "连续 \(autoSkipCount) 首曲目暂无音源，已暂停播放")
+            return
+        }
+
+        let stepResult: Result<QueueView, CoreError>
+        switch direction {
+        case .forward:
+            stepResult = bridge.queueNext(ended: false)
+        case .backward:
+            stepResult = bridge.queuePrevious()
+        }
+
+        guard case .success(let nextQueue) = stepResult else {
+            stopAfterFailure(toastText: "「\(failedTrack.title)」暂无可用音源")
+            return
+        }
+
+        if direction == .forward && nextQueue.atEnd {
+            let text = autoSkipCount > 1
+                ? "已跳过 \(autoSkipCount) 首无音源曲目，队列已播放完毕"
+                : "「\(failedTrack.title)」暂无音源，已到达队列末尾"
+            stopAfterFailure(toastText: text)
+            return
+        }
+
+        guard let nextTrack = nextQueue.current else {
+            stopAfterFailure(toastText: "「\(failedTrack.title)」暂无可用音源")
+            return
+        }
+
+        let nextSlot = QueueSlot(index: nextQueue.currentIndex, key: nextTrack.key)
+        if autoSkipVisited.contains(nextSlot) {
+            queue = nextQueue
+            let text: String
+            if direction == .backward && nextSlot.index == failedIndex {
+                text = "「\(failedTrack.title)」暂无音源，已到达队列开头"
+            } else {
+                text = "队列中所有曲目均暂无可用音源"
+            }
+            stopAfterFailure(toastText: text)
+            return
+        }
+
+        engine.stop()
+        queue = nextQueue
+        let arrowText = direction == .backward ? "上一首" : "下一首"
+        showToast("「\(failedTrack.title)」暂无音源，已自动跳到\(arrowText)", icon: "forward.end.fill")
+        startCurrent(autoplay: true, skipDirection: direction, preserveSkipState: true)
     }
 
     func togglePlayPause() {
@@ -404,9 +544,16 @@ final class AppModel {
             }
             return
         }
+        if isResolving && wantsPlayback {
+            pause()
+            return
+        }
         if engine.itemKey == current.key && playbackError == nil {
-            engine.togglePlayPause()
-            pushNowPlaying(track: currentTrack ?? current, elapsed: engine.currentTime, playing: engine.isPlaying)
+            if engine.isPlaying {
+                pause()
+            } else {
+                resume()
+            }
         } else {
             startCurrent(autoplay: true)
         }
@@ -414,6 +561,7 @@ final class AppModel {
 
     func resume() {
         guard let current = queue.current else { return }
+        wantsPlayback = true
         if engine.itemKey == current.key && playbackError == nil {
             engine.play()
             pushNowPlaying(track: currentTrack ?? current, elapsed: engine.currentTime, playing: true)
@@ -423,6 +571,8 @@ final class AppModel {
     }
 
     func pause() {
+        wantsPlayback = false
+        resetAutoSkip()
         engine.pause()
         if let current = currentTrack {
             pushNowPlaying(track: current, elapsed: engine.currentTime, playing: false)
@@ -437,16 +587,16 @@ final class AppModel {
     }
 
     func next() {
-        let wasPlaying = engine.isPlaying
+        let shouldAutoplay = engine.isPlaying || wantsPlayback
         guard case .success(let q) = bridge.queueNext(ended: false) else { return }
         if q.atEnd {
             showToast("已经播放到队列末尾", icon: "forward.end.fill")
             return
         }
-        let changed = q.current?.key != queue.current?.key
+        let changed = q.currentIndex != queue.currentIndex || q.current?.key != queue.current?.key
         queue = q
         if changed {
-            startCurrent(autoplay: wasPlaying)
+            startCurrent(autoplay: shouldAutoplay, skipDirection: .forward)
         }
     }
 
@@ -455,29 +605,31 @@ final class AppModel {
             seek(to: 0)
             return
         }
-        let wasPlaying = engine.isPlaying
+        let shouldAutoplay = engine.isPlaying || wantsPlayback
         guard case .success(let q) = bridge.queuePrevious() else { return }
-        let changed = q.current?.key != queue.current?.key
+        let changed = q.currentIndex != queue.currentIndex || q.current?.key != queue.current?.key
         queue = q
         if changed {
-            startCurrent(autoplay: wasPlaying)
+            startCurrent(autoplay: shouldAutoplay, skipDirection: .backward)
         } else {
             engine.seek(to: 0)
         }
     }
 
     func jumpToQueueTrack(_ trackIndex: Int) {
-        let wasPlaying = engine.isPlaying
+        let shouldAutoplay = engine.isPlaying || wantsPlayback || engine.itemKey == nil
         guard case .success(let q) = bridge.queueJump(index: trackIndex) else { return }
-        let changed = q.current?.key != queue.current?.key
+        let changed = q.currentIndex != queue.currentIndex || q.current?.key != queue.current?.key
         queue = q
         if changed {
-            startCurrent(autoplay: wasPlaying || engine.itemKey == nil)
+            startCurrent(autoplay: shouldAutoplay, skipDirection: .forward)
         }
     }
 
     private func trackDidEnd() {
+        guard !isResolving, engine.itemKey == queue.current?.key else { return }
         if queue.repeatMode == "one" {
+            wantsPlayback = true
             engine.replay()
             if let current = currentTrack {
                 pushNowPlaying(track: current, elapsed: 0, playing: true)
@@ -486,17 +638,19 @@ final class AppModel {
         }
         guard case .success(let q) = bridge.queueNext(ended: true) else { return }
         if q.atEnd {
+            wantsPlayback = false
             queue = q
             if let current = currentTrack {
                 pushNowPlaying(track: current, elapsed: engine.currentTime, playing: false)
             }
             return
         }
-        let changed = q.current?.key != queue.current?.key
+        let changed = q.currentIndex != queue.currentIndex || q.current?.key != queue.current?.key
         queue = q
         if changed {
-            startCurrent(autoplay: true)
+            startCurrent(autoplay: true, skipDirection: .forward)
         } else {
+            wantsPlayback = true
             engine.replay()
         }
     }
@@ -605,13 +759,14 @@ final class AppModel {
 
     func removeQueueTrack(at index: Int) {
         let oldKey = queue.current?.key
-        let wasPlaying = engine.isPlaying
+        let oldIndex = queue.currentIndex
+        let shouldAutoplay = engine.isPlaying || wantsPlayback
         guard case .success(let q) = bridge.queueRemove(index: index) else { return }
         queue = q
         if q.current == nil {
             resetPlayback()
-        } else if q.current?.key != oldKey {
-            startCurrent(autoplay: wasPlaying)
+        } else if q.currentIndex != oldIndex || q.current?.key != oldKey {
+            startCurrent(autoplay: shouldAutoplay)
         }
         prefetchUpcoming()
     }
@@ -621,6 +776,8 @@ final class AppModel {
     /// after the queue has been cleared or emptied.
     private func resetPlayback() {
         loadToken = UUID()
+        wantsPlayback = false
+        resetAutoSkip()
         pendingTrackKey = nil
         isResolving = false
         lyricsToken = UUID()
