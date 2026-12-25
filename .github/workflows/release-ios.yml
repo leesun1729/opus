@@ -31,9 +31,15 @@ jobs:
         with:
           targets: aarch64-apple-ios,aarch64-apple-ios-sim
 
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: opusCore
+
       - name: Build opusCore XCFramework (iOS + iPadOS)
         run: |
           ./scripts/build-ios.sh release
+          test -d opusIOS/Frameworks/CAuraCore.xcframework
 
       - name: Build Universal iOS & iPadOS Release app (arm64, unsigned)
         run: |

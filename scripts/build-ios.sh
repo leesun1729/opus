@@ -43,7 +43,7 @@ echo "▸ Building Rust core for iOS simulator (aarch64-apple-ios-sim, $CONFIG)�
 IPHONEOS_DEPLOYMENT_TARGET=26.0 cargo build $CARGO_FLAGS --lib --target aarch64-apple-ios-sim
 
 STAGE="$(mktemp -d)"
-trap 'rm -rf "$STAGE"' EXIT
+trap 'rc=$?; rm -rf "$STAGE"; exit "$rc"' EXIT
 HEADERS_DIR="$STAGE/headers"
 mkdir -p "$HEADERS_DIR"
 cp "$ROOT/opusMusic/Sources/CAuraCore/include/auracore.h" "$HEADERS_DIR/auracore.h"
@@ -55,7 +55,7 @@ module CAuraCore {
 EOF
 
 XCFRAMEWORK="$ROOT/opusIOS/Frameworks/CAuraCore.xcframework"
-echo "▸ Packaging $XCFRAMEWORK…"
+echo "▸ Packaging ${XCFRAMEWORK}…"
 rm -rf "$XCFRAMEWORK"
 mkdir -p "$(dirname "$XCFRAMEWORK")"
 xcodebuild -create-xcframework \
