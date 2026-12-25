@@ -404,16 +404,20 @@ pub fn now_secs() -> i64 {
 
 /// Write a file atomically (temp + rename), creating parent directories.
 pub fn atomic_write(path: &Path, data: &[u8]) -> Result<(), String> {
+    static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("create dir: {e}"))?;
     }
-    let tmp = path.with_extension(format!(
-        "{}.part",
-        path.extension().and_then(|e| e.to_str()).unwrap_or("tmp")
-    ));
+    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let base = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("data");
+    // Unique temp name so concurrent writers targeting the same file never
+    // clobber each other's temporary file; rename itself is atomic on macOS.
+    let tmp = path.with_file_name(format!(".{base}.{}.{}.tmp", std::process::id(), seq));
     fs::write(&tmp, data).map_err(|e| format!("write temp file: {e}"))?;
-    if path.exists() {
-        let _ = fs::remove_file(path);
-    }
+    // POSIX rename replaces an existing file atomically; removing first would
+    // open a window where neither file exists after a crash.
     fs::rename(&tmp, path).map_err(|e| format!("rename temp file: {e}"))
 }

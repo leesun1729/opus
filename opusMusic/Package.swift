@@ -5,6 +5,7 @@ let package = Package(
     name: "AuraMusic",
     platforms: [
         .macOS("26.0"),
+        .iOS("26.0"),
     ],
     products: [
         .executable(name: "AuraMusic", targets: ["AuraMusic"]),

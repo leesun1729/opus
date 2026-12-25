@@ -8,22 +8,29 @@
 //! without YRC keeps its classic timings (never a fabricated word split).
 
 use std::collections::HashSet;
+use std::sync::OnceLock;
+use std::time::Duration;
 
+use base64::Engine as _;
+use regex::Regex;
 use reqwest::blocking::Client;
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, REFERER, USER_AGENT};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::http::{decode_entities, UA_WEB};
 use crate::model::{LyricLine, LyricWord, LyricsResult, Track};
+use crate::{qrc, ttml};
 
 const QQ_SEARCH: &str = "https://c.y.qq.com/soso/fcgi-bin/client_search_cp";
 const QQ_LYRIC: &str = "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg";
+const QQ_MUSICU: &str = "https://u.y.qq.com/cgi-bin/musicu.fcg";
 const QQ_REFERER: &str = "https://y.qq.com/";
 const QQ_LYRIC_REFERER: &str = "https://y.qq.com/portal/player.html";
 
-const NETEASE_SEARCH: &str = "https://music.163.com/api/search/get";
+const NETEASE_SEARCH: &str = "https://music.163.com/api/cloudsearch/pc";
 const NETEASE_LYRIC: &str = "https://music.163.com/api/song/lyric/v1";
 const NETEASE_REFERER: &str = "https://music.163.com/";
+const AMLL_API: &str = "https://api.amll.dev/v1/lyrics";
 
 /// Minimum candidate score required to accept a search hit.
 const SCORE_THRESHOLD: f64 = 1.0;
@@ -56,34 +63,54 @@ pub fn fetch_lyrics(client: &Client, track: &Track) -> Result<LyricsResult, Stri
         return Ok(LyricsResult::empty(Some("缺少歌曲名，无法匹配歌词".into())));
     }
 
-    let mut errors: Vec<String> = Vec::new();
-    // Prefer a real word/syllable timeline. NetEase does not expose YRC for
-    // every recording, so a plain NetEase result is only a fallback: a QQ
-    // line-synced result is preferred over it. If both are plain, the first
-    // NetEase result is returned without making the caller retry.
-    let mut plain_netease: Option<LyricsResult> = None;
-    match fetch_from_netease(client, &plan) {
-        Ok(Some(result)) => {
-            if result.lines.iter().any(|line| !line.words.is_empty()) {
-                return Ok(result);
-            }
-            plain_netease = Some(result);
-        }
-        Ok(None) => {}
-        Err(e) => errors.push(e),
+    // Source order favours real word/syllable timing over line-only LRC:
+    // 1) AMLL curated TTML DB (syllable timings + background vocals + duets + romanization)
+    // 2) NetEase YRC (multiple candidates tried until a recording actually has YRC)
+    // 3) QQ QRC (per-character timings, broad Mandopop coverage)
+    // 4) Line-only LRC fallback (QQ LRC, then plain NetEase LRC).
+    if let Ok(Some(result)) = fetch_from_amll_ttml(client, track, &plan) {
+        return Ok(result);
     }
-    match fetch_from_qq(client, &plan) {
-        Ok(Some(result)) => return Ok(result),
-        Ok(None) => {}
-        Err(e) => errors.push(e),
+
+    let mut plain_netease: Option<LyricsResult> = None;
+    if let Some(result) = fetch_from_netease_yrc(client, &plan, &mut plain_netease) {
+        return Ok(result);
+    }
+    if let Some(result) = fetch_from_qq_qrc(client, &plan) {
+        return Ok(result);
+    }
+    if let Ok(Some(result)) = fetch_from_qq(client, &plan) {
+        return Ok(result);
     }
     if let Some(result) = plain_netease {
         return Ok(result);
     }
-    if errors.len() == 2 {
-        return Err(format!("歌词服务暂时不可用：{}", errors.join("；")));
-    }
     Ok(LyricsResult::empty(Some("暂未找到这首歌的同步歌词".into())))
+}
+
+fn has_real_words(result: &LyricsResult) -> bool {
+    result
+        .lines
+        .iter()
+        .filter(|l| l.words.iter().any(|w| w.end_ms > w.start_ms))
+        .count()
+        >= 2
+}
+
+fn pick_ranked(candidates: Vec<Candidate>, plan: &Plan, max_n: usize) -> Vec<Candidate> {
+    let mut scored: Vec<(f64, Candidate)> = Vec::new();
+    let mut seen_ids: HashSet<String> = HashSet::new();
+    for cand in candidates {
+        if cand.id.is_empty() || !seen_ids.insert(cand.id.clone()) {
+            continue;
+        }
+        let s = score_candidate(&cand, plan);
+        if s >= SCORE_THRESHOLD {
+            scored.push((s, cand));
+        }
+    }
+    scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    scored.into_iter().take(max_n).map(|(_, c)| c).collect()
 }
 
 // ───────────────────────────── providers ─────────────────────────────
@@ -91,27 +118,308 @@ pub fn fetch_lyrics(client: &Client, track: &Track) -> Result<LyricsResult, Stri
 fn fetch_from_qq(client: &Client, plan: &Plan) -> Result<Option<LyricsResult>, String> {
     for query in plan.queries.iter().take(3) {
         let cands = qq_search(client, query)?;
-        if let Some(cand) = pick_best(cands, plan) {
-            let (lrc, trans) = qq_lyric(client, &cand.id)?;
-            if let Some(result) = assemble(&lrc, &trans, "QQ音乐", &cand.name, &cand.artist) {
-                return Ok(Some(result));
+        for cand in pick_ranked(cands, plan, 2) {
+            if let Ok((lrc, trans)) = qq_lyric(client, &cand.id) {
+                if let Some(result) = assemble(&lrc, &trans, "QQ音乐", &cand.name, &cand.artist) {
+                    return Ok(Some(result));
+                }
             }
         }
     }
     Ok(None)
 }
 
-fn fetch_from_netease(client: &Client, plan: &Plan) -> Result<Option<LyricsResult>, String> {
+fn fetch_from_netease_yrc(client: &Client, plan: &Plan, plain_slot: &mut Option<LyricsResult>) -> Option<LyricsResult> {
+    let mut tried_ids: HashSet<String> = HashSet::new();
+    let mut attempts = 0usize;
     for query in plan.queries.iter().take(3) {
-        let cands = netease_search(client, query)?;
-        if let Some(cand) = pick_best(cands, plan) {
-            let (lrc, trans, yrc) = netease_lyric(client, &cand.id)?;
-            if let Some(result) = assemble_timed(&lrc, &trans, &yrc, "网易云音乐", &cand.name, &cand.artist) {
-                return Ok(Some(result));
+        let Ok(cands) = netease_search(client, query) else { continue };
+        for cand in pick_ranked(cands, plan, 4) {
+            if !tried_ids.insert(cand.id.clone()) || attempts >= 8 {
+                continue;
+            }
+            attempts += 1;
+            let Ok((lrc, trans, yrc)) = netease_lyric(client, &cand.id) else { continue };
+            if let Some(result) = assemble_timed(&lrc, &trans, &yrc, "网易云音乐 · YRC", &cand.name, &cand.artist) {
+                if has_real_words(&result) {
+                    return Some(result);
+                }
+                if plain_slot.is_none() {
+                    *plain_slot = Some(result);
+                }
+            }
+        }
+    }
+    None
+}
+
+// ───────────────────── QQ QRC (encrypted per-character lyrics) ─────────────────────
+
+fn fetch_from_qq_qrc(client: &Client, plan: &Plan) -> Option<LyricsResult> {
+    let mut tried_ids: HashSet<String> = HashSet::new();
+    let mut attempts = 0usize;
+    for query in plan.queries.iter().take(2) {
+        let Ok(cands) = qq_search(client, query) else { continue };
+        for cand in pick_ranked(cands, plan, 3) {
+            if !tried_ids.insert(cand.id.clone()) || attempts >= 4 {
+                continue;
+            }
+            attempts += 1;
+            if let Some(res) = fetch_qq_qrc_one(client, &cand) {
+                return Some(res);
+            }
+        }
+    }
+    None
+}
+
+fn b64_text(s: &str) -> String {
+    base64::engine::general_purpose::STANDARD.encode(s.as_bytes())
+}
+
+fn fetch_qq_qrc_one(client: &Client, cand: &Candidate) -> Option<LyricsResult> {
+    let body = json!({
+        "comm": {
+            "ct": "19", "cv": "2111", "format": "json",
+            "inCharset": "utf-8", "outCharset": "utf-8",
+            "platform": "yqq.json", "uin": "0"
+        },
+        "request": {
+            "module": "music.musichallSong.PlayLyricInfo",
+            "method": "GetPlayLyricInfo",
+            "param": {
+                "songmid": cand.id,
+                "song_id": 0,
+                "title": b64_text(&cand.name),
+                "singer": b64_text(&cand.artist),
+                "album": b64_text(""),
+                "interval": (cand.duration_ms / 1000).max(1),
+                "qrc": 1, "trans": 1, "roma": 1, "crypt": 1,
+                "qrc_t": 0, "lrc_t": 0, "trans_t": 0, "roma_t": 0,
+                "ct": 19, "cv": 2111, "lyric_type": 0
+            }
+        }
+    });
+    let resp = client
+        .post(QQ_MUSICU)
+        .headers(web_headers(QQ_LYRIC_REFERER))
+        .json(&body)
+        .timeout(Duration::from_secs(6))
+        .send()
+        .ok()?;
+    let value: Value = resp.json().ok()?;
+    let root = value.get("request").or_else(|| value.get("req_0"))?;
+    if root.get("code").and_then(|c| c.as_i64()).unwrap_or(-1) != 0 {
+        return None;
+    }
+    let data = root.get("data")?;
+    let qrc_flag = data.get("qrc").and_then(|v| v.as_i64()).unwrap_or(0);
+    let lyric_field = data.get("lyric").and_then(|v| v.as_str()).unwrap_or("").trim();
+    if lyric_field.is_empty() {
+        return None;
+    }
+    let plain_qrc = if qrc_flag == 1 {
+        lyrics_crypto::decrypter::qrc::decrypter::decrypt_lyrics(lyric_field)?
+    } else {
+        lyric_field.to_string()
+    };
+    let timed = qrc::parse_qrc(&plain_qrc);
+    if timed.len() < 3 || !timed.iter().any(|l| l.words.len() >= 2) {
+        return None;
+    }
+    let trans = decode_qrc_sidecar(data.get("trans").and_then(|v| v.as_str()).unwrap_or(""));
+    let roma = decode_qrc_sidecar(data.get("roma").and_then(|v| v.as_str()).unwrap_or(""));
+    assemble_qrc(&timed, &trans, &roma, "QQ逐字 · QRC", &cand.name, &cand.artist)
+}
+
+fn decode_qrc_sidecar(raw: &str) -> String {
+    let t = raw.trim();
+    if t.is_empty() {
+        return String::new();
+    }
+    if t.starts_with('[') {
+        return decode_entities(t);
+    }
+    lyrics_crypto::decrypter::qrc::decrypter::decrypt_lyrics(t).unwrap_or_default()
+}
+
+// ───────────────────── AMLL curated TTML DB (public HTTP API) ─────────────────────
+
+fn fetch_from_amll_ttml(client: &Client, track: &Track, plan: &Plan) -> Result<Option<LyricsResult>, String> {
+    // 1) Direct lookup by NetEase numeric ID when available.
+    if track.source == "netease" && track.id.chars().all(|c| c.is_ascii_digit()) && !track.id.is_empty() {
+        if let Ok(Some(parsed)) = amll_get_by_ncm(client, &track.id) {
+            if ttml_duration_ok(&parsed, track) {
+                return Ok(Some(ttml_to_result(parsed, track)));
+            }
+        }
+    }
+
+    // 2) Search API -> local title/artist verification -> TTML duration check.
+    let query = plan.queries.first().cloned().unwrap_or_else(|| track.title.trim().to_string());
+    let resp = client
+        .get(format!("{AMLL_API}/search"))
+        .query(&[("q", &query)])
+        .header(USER_AGENT, UA_WEB)
+        .header(ACCEPT, "application/json")
+        .timeout(Duration::from_secs(5))
+        .send();
+    let Ok(resp) = resp else { return Ok(None) };
+    if !resp.status().is_success() {
+        return Ok(None);
+    }
+    let Ok(value) = resp.json::<Value>() else { return Ok(None) };
+    let Some(items) = value.pointer("/data/items").and_then(|v| v.as_array()) else {
+        return Ok(None);
+    };
+
+    let mut ranked: Vec<(f64, &Value)> = Vec::new();
+    for item in items.iter().take(15) {
+        let names: Vec<&str> = item
+            .get("musicNames")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|x| x.as_str())
+            .collect();
+        if names.is_empty() {
+            continue;
+        }
+        // Title must match our target song title (prevents e.g. "美人鱼" for query "江南").
+        let best_title_sim = names
+            .iter()
+            .map(|n| name_similarity(&plan.song_norm, &normalize(base_name(n))))
+            .fold(0.0_f64, f64::max);
+        if best_title_sim < 0.8 {
+            continue;
+        }
+        let artists: Vec<&str> = item
+            .get("artistNames")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|x| x.as_str())
+            .collect();
+        let artist_joined = artists.join("/");
+        let artist_norm = normalize(&artist_joined);
+        let mut score = best_title_sim;
+        if !plan.hint_norm.is_empty() {
+            let hit = artists.iter().any(|a| {
+                let an = normalize(a);
+                !an.is_empty() && (artist_matches(&an, &plan.hint_norm) || plan.hint_norm.contains(&an))
+            });
+            if hit {
+                score += 1.0;
+            } else if !artist_norm.is_empty() {
+                score -= 1.2;
+            }
+        }
+        ranked.push((score, item));
+    }
+    ranked.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+
+    for (_, item) in ranked.into_iter().take(2) {
+        if let Some(ncm_ids) = item.get("ncmMusicIds").and_then(|v| v.as_array()) {
+            for id_v in ncm_ids.iter().take(1) {
+                let id_str = id_v.as_str().map(str::to_string).or_else(|| id_v.as_i64().map(|n| n.to_string()));
+                if let Some(id_str) = id_str {
+                    if let Ok(Some(parsed)) = amll_get_by_ncm(client, &id_str) {
+                        if ttml_duration_ok(&parsed, track) && ttml_artist_ok(&parsed, item, plan) {
+                            return Ok(Some(ttml_to_result(parsed, track)));
+                        }
+                    }
+                }
+            }
+        } else if let Some(filename) = item.get("filename").and_then(|v| v.as_str()) {
+            // Fallback: fetch raw .ttml from the public repository by filename.
+            if let Some(parsed) = amll_get_raw_filename(client, filename) {
+                if ttml_duration_ok(&parsed, track) && ttml_artist_ok(&parsed, item, plan) {
+                    return Ok(Some(ttml_to_result(parsed, track)));
+                }
             }
         }
     }
     Ok(None)
+}
+
+fn ttml_artist_ok(parsed: &ttml::TtmlParsed, item: &Value, plan: &Plan) -> bool {
+    if plan.hint_norm.is_empty() {
+        return true;
+    }
+    if let Some(art) = &parsed.artist {
+        let an = normalize(art);
+        if !an.is_empty() && (artist_matches(&an, &plan.hint_norm) || plan.hint_norm.contains(&an) || an.contains(&plan.hint_norm)) {
+            return true;
+        }
+    }
+    if let Some(arts) = item.get("artistNames").and_then(|v| v.as_array()) {
+        for a in arts.iter().filter_map(|x| x.as_str()) {
+            let an = normalize(a);
+            if !an.is_empty() && (artist_matches(&an, &plan.hint_norm) || plan.hint_norm.contains(&an)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn ttml_duration_ok(parsed: &ttml::TtmlParsed, track: &Track) -> bool {
+    if track.duration_ms < 30_000 || parsed.duration_ms <= 0 {
+        return true;
+    }
+    let diff = (parsed.duration_ms - track.duration_ms).abs();
+    diff <= 12_000 || (diff as f64 / track.duration_ms as f64) <= 0.08
+}
+
+fn amll_get_by_ncm(client: &Client, ncm_id: &str) -> Result<Option<ttml::TtmlParsed>, String> {
+    let resp = client
+        .get(format!("{AMLL_API}/get"))
+        .query(&[("ncmMusicId", ncm_id)])
+        .header(USER_AGENT, UA_WEB)
+        .header(ACCEPT, "application/json")
+        .timeout(Duration::from_secs(5))
+        .send()
+        .map_err(|e| format!("AMLL 请求失败: {e}"))?;
+    if resp.status().as_u16() == 404 || !resp.status().is_success() {
+        return Ok(None);
+    }
+    let value: Value = resp.json().map_err(|e| format!("AMLL 解析失败: {e}"))?;
+    let Some(ttml_str) = value.pointer("/data/lyrics").and_then(|v| v.as_str()) else {
+        return Ok(None);
+    };
+    if ttml_str.trim().is_empty() {
+        return Ok(None);
+    }
+    match ttml::parse_ttml(ttml_str) {
+        Ok(parsed) => Ok(Some(parsed)),
+        Err(_) => Ok(None),
+    }
+}
+
+fn amll_get_raw_filename(client: &Client, filename: &str) -> Option<ttml::TtmlParsed> {
+    if !filename.ends_with(".ttml") || filename.contains("..") {
+        return None;
+    }
+    let url = format!(
+        "https://raw.githubusercontent.com/amll-dev/amll-ttml-db/refs/heads/main/raw-lyrics/{filename}"
+    );
+    let resp = client.get(url).timeout(Duration::from_secs(5)).send().ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let xml = resp.text().ok()?;
+    ttml::parse_ttml(&xml).ok()
+}
+
+fn ttml_to_result(parsed: ttml::TtmlParsed, track: &Track) -> LyricsResult {
+    LyricsResult {
+        lines: parsed.lines,
+        synced: true,
+        source: "AMLL 精修 · TTML".into(),
+        notice: None,
+        matched_title: parsed.title.or_else(|| Some(track.title.trim().to_string())),
+        matched_artist: parsed.artist.or_else(|| Some(track.artist.trim().to_string())),
+    }
 }
 
 fn web_headers(referer: &str) -> HeaderMap {
@@ -217,9 +525,10 @@ fn qq_lyric(client: &Client, mid: &str) -> Result<(String, String), String> {
 }
 
 fn netease_search(client: &Client, query: &str) -> Result<Vec<Candidate>, String> {
+    std::thread::sleep(Duration::from_millis(320));
     let resp = client
-        .get(NETEASE_SEARCH)
-        .query(&[("s", query), ("type", "1"), ("limit", "8"), ("offset", "0")])
+        .post(NETEASE_SEARCH)
+        .form(&[("s", query), ("type", "1"), ("limit", "50"), ("offset", "0")])
         .headers(web_headers(NETEASE_REFERER))
         .send()
         .map_err(|e| format!("网易云搜索失败: {e}"))?;
@@ -241,8 +550,12 @@ fn netease_search(client: &Client, query: &str) -> Result<Vec<Candidate>, String
                 continue;
             }
             let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-            let artist = join_artists(item.get("artists"));
-            let duration_ms = item.get("duration").and_then(|v| v.as_i64()).unwrap_or(0);
+            let artist = join_artists(item.get("ar").or_else(|| item.get("artists")));
+            let duration_ms = item
+                .get("dt")
+                .or_else(|| item.get("duration"))
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
             if name.is_empty() {
                 continue;
             }
@@ -253,6 +566,7 @@ fn netease_search(client: &Client, query: &str) -> Result<Vec<Candidate>, String
 }
 
 fn netease_lyric(client: &Client, id: &str) -> Result<(String, String, String), String> {
+    std::thread::sleep(Duration::from_millis(380));
     let resp = client
         .get(NETEASE_LYRIC)
         .query(&[
@@ -282,19 +596,6 @@ fn netease_lyric(client: &Client, id: &str) -> Result<(String, String, String), 
 }
 
 // ───────────────────────────── matching ─────────────────────────────
-
-fn pick_best(candidates: Vec<Candidate>, plan: &Plan) -> Option<Candidate> {
-    let mut best: Option<(Candidate, f64)> = None;
-    for cand in candidates {
-        let score = score_candidate(&cand, plan);
-        if score > 0.0 {
-            if best.as_ref().map(|(_, b)| score > *b).unwrap_or(true) {
-                best = Some((cand, score));
-            }
-        }
-    }
-    best.filter(|(_, s)| *s >= SCORE_THRESHOLD).map(|(c, _)| c)
-}
 
 fn score_candidate(cand: &Candidate, plan: &Plan) -> f64 {
     let cand_name_norm = normalize(base_name(&cand.name));
@@ -610,6 +911,8 @@ fn cut_at_noise_marker(text: &str) -> String {
 /// the beginning of the recording. The third field is provider metadata and
 /// does not affect the rendering timeline.
 fn parse_yrc(text: &str) -> Vec<(i64, Option<i64>, Vec<LyricWord>)> {
+    static TAG_RE: OnceLock<Regex> = OnceLock::new();
+    let re = TAG_RE.get_or_init(|| Regex::new(r"\((-?\d+),(\d+),(\d+)\)").unwrap());
     let mut out = Vec::new();
     for raw in text.lines() {
         let line = raw.trim_matches(|c: char| c == '\u{feff}' || c == '\r' || c.is_whitespace());
@@ -625,22 +928,23 @@ fn parse_yrc(text: &str) -> Vec<(i64, Option<i64>, Vec<LyricWord>)> {
         if line_start < 0 || line_duration < 0 {
             continue;
         }
-        let mut cursor = &line[header_end + 1..];
+        let body = &line[header_end + 1..];
+        let caps: Vec<_> = re.captures_iter(body).collect();
         let mut words: Vec<LyricWord> = Vec::new();
-        while let Some(open) = cursor.find('(') {
-            let after_open = &cursor[open + 1..];
-            let Some(close) = after_open.find(')') else { break };
-            let mut fields = after_open[..close].split(',');
-            let parsed = (
-                fields.next().and_then(|v| v.trim().parse::<i64>().ok()),
-                fields.next().and_then(|v| v.trim().parse::<i64>().ok()),
-            );
-            cursor = &after_open[close + 1..];
-            let next = cursor.find('(').unwrap_or(cursor.len());
-            let raw_text = &cursor[..next];
-            cursor = &cursor[next..];
-            let (Some(word_start), Some(word_duration)) = parsed else { continue };
-            if word_start < 0 || word_duration < 0 || raw_text.is_empty() {
+        // Text between tag `i` and tag `i+1` belongs to word `i`. Strict numeric
+        // tag regex ensures lyric parentheses like "(Yeah)" stay inside text.
+        for (i, cap) in caps.iter().enumerate() {
+            let m = cap.get(0).unwrap();
+            let next_start = caps.get(i + 1).map(|c| c.get(0).unwrap().start()).unwrap_or(body.len());
+            let raw_text = &body[m.end()..next_start];
+            if raw_text.is_empty() {
+                continue;
+            }
+            let (Ok(word_start), Ok(word_duration)) = (
+                cap[1].trim().parse::<i64>(),
+                cap[2].trim().parse::<i64>(),
+            ) else { continue };
+            if word_start < 0 || word_duration < 0 {
                 continue;
             }
             let decoded = decode_entities(raw_text);
@@ -672,7 +976,7 @@ fn parse_yrc(text: &str) -> Vec<(i64, Option<i64>, Vec<LyricWord>)> {
 
 /// Credit blocks are timed in YRC too. Only remove colon-labelled metadata
 /// lines carrying a production role; ordinary lyric lines are left intact.
-fn is_credit_line(text: &str) -> bool {
+pub(crate) fn is_credit_line(text: &str) -> bool {
     let line = text.trim();
     if !(line.contains('：') || line.contains(':')) {
         return false;
@@ -685,12 +989,39 @@ fn is_credit_line(text: &str) -> bool {
     ROLES.iter().any(|role| line.contains(role))
 }
 
+fn match_translation_near(
+    lines: &[(i64, String)],
+    used: &mut [bool],
+    target_ms: i64,
+    text: &str,
+) -> Option<String> {
+    let mut best: Option<(i64, usize)> = None;
+    for (i, (t, _)) in lines.iter().enumerate() {
+        if used[i] {
+            continue;
+        }
+        let diff = (t - target_ms).abs();
+        if diff <= 150 && best.map(|(bd, _)| diff < bd).unwrap_or(true) {
+            best = Some((diff, i));
+        }
+    }
+    if let Some((_, idx)) = best {
+        let tx = lines[idx].1.trim().to_string();
+        if !tx.is_empty() && normalize(&tx) != normalize(text) {
+            used[idx] = true;
+            return Some(tx);
+        }
+    }
+    None
+}
+
 fn assemble_timed(lrc: &str, trans: &str, yrc: &str, source: &str, matched_title: &str, matched_artist: &str) -> Option<LyricsResult> {
     let timed = parse_yrc(yrc);
     if timed.is_empty() {
         return assemble(lrc, trans, source, matched_title, matched_artist);
     }
     let trans_lines = parse_lrc(trans);
+    let mut used_t: Vec<bool> = vec![false; trans_lines.len()];
     let mut lines: Vec<LyricLine> = Vec::new();
     for (start, end, mut words) in timed {
         let text: String = words.iter().map(|word| word.text.as_str()).collect::<String>().trim().to_string();
@@ -702,17 +1033,12 @@ fn assemble_timed(lrc: &str, trans: &str, yrc: &str, source: &str, matched_title
                 continue;
             }
         }
-        let translation = trans_lines
-            .iter()
-            .filter(|(t, _)| (t - start).abs() <= 150)
-            .map(|(_, tx)| tx.trim().to_string())
-            .find(|tx| !tx.is_empty() && normalize(tx) != normalize(&text));
-        // A header without word chunks is still useful as a line-only entry.
+        let translation = match_translation_near(&trans_lines, &mut used_t, start, &text);
         if words.is_empty() {
             words.push(LyricWord { start_ms: start, end_ms: end.unwrap_or(start), text: text.clone() });
         }
         words.sort_by_key(|word| word.start_ms);
-        lines.push(LyricLine { time_ms: start, end_ms: end, text, translation, words });
+        lines.push(LyricLine { time_ms: start, end_ms: end, text, translation, words, romanization: None, is_bg: None, is_duet: None });
     }
     if lines.is_empty() {
         return None;
@@ -737,29 +1063,89 @@ fn assemble_timed(lrc: &str, trans: &str, yrc: &str, source: &str, matched_title
     })
 }
 
+fn assemble_qrc(
+    timed: &[qrc::QrcTimedLine],
+    trans: &str,
+    roma: &str,
+    source: &str,
+    matched_title: &str,
+    matched_artist: &str,
+) -> Option<LyricsResult> {
+    let trans_lines = parse_lrc(trans);
+    let roma_lines = parse_lrc(roma);
+    let mut used_t: Vec<bool> = vec![false; trans_lines.len()];
+    let mut used_r: Vec<bool> = vec![false; roma_lines.len()];
+    let mut lines: Vec<LyricLine> = Vec::new();
+
+    for item in timed {
+        if item.text.is_empty() || is_credit_line(&item.text) {
+            continue;
+        }
+        if let Some(last) = lines.last() {
+            if last.time_ms == item.start_ms && last.text == item.text {
+                continue;
+            }
+        }
+        let translation = match_translation_near(&trans_lines, &mut used_t, item.start_ms, &item.text);
+        let romanization = match_translation_near(&roma_lines, &mut used_r, item.start_ms, &item.text);
+        lines.push(LyricLine {
+            time_ms: item.start_ms,
+            end_ms: Some(item.end_ms),
+            text: item.text.clone(),
+            translation,
+            words: item.words.clone(),
+            romanization,
+            is_bg: if item.is_bg { Some(true) } else { None },
+            is_duet: None,
+        });
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    for i in 0..lines.len() {
+        let next = lines[i + 1..].iter().find(|l| l.is_bg != Some(true) && l.time_ms > lines[i].time_ms).map(|l| l.time_ms);
+        if let Some(n) = next {
+            let cur_end = lines[i].end_ms.unwrap_or(n);
+            if cur_end > n {
+                lines[i].end_ms = Some(n);
+            }
+            for w in &mut lines[i].words {
+                if w.end_ms > n {
+                    w.end_ms = n.max(w.start_ms);
+                }
+            }
+        }
+    }
+    Some(LyricsResult {
+        lines,
+        synced: true,
+        source: source.to_string(),
+        notice: None,
+        matched_title: Some(matched_title.to_string()),
+        matched_artist: Some(matched_artist.to_string()),
+    })
+}
+
 fn assemble(lrc: &str, trans: &str, source: &str, matched_title: &str, matched_artist: &str) -> Option<LyricsResult> {
     let raw = parse_lrc(lrc);
     if raw.is_empty() {
         return None;
     }
     let trans_lines = parse_lrc(trans);
+    let mut used_t: Vec<bool> = vec![false; trans_lines.len()];
     let mut lines: Vec<LyricLine> = Vec::new();
     for (time, text) in raw {
         let text = text.trim().to_string();
         if text.is_empty() {
             continue;
         }
-        let translation = trans_lines
-            .iter()
-            .filter(|(t, _)| (t - time).abs() <= 150)
-            .map(|(_, tx)| tx.trim().to_string())
-            .find(|tx| !tx.is_empty() && normalize(tx) != normalize(&text));
+        let translation = match_translation_near(&trans_lines, &mut used_t, time, &text);
         if let Some(last) = lines.last() {
             if last.time_ms == time && last.text == text {
                 continue;
             }
         }
-        lines.push(LyricLine { time_ms: time, end_ms: None, text, translation, words: Vec::new() });
+        lines.push(LyricLine { time_ms: time, end_ms: None, text, translation, words: Vec::new(), romanization: None, is_bg: None, is_duet: None });
     }
     if lines.is_empty() {
         return None;
@@ -931,6 +1317,28 @@ mod tests {
         // Without YRC the same LRC assembly must remain line-only.
         let plain = assemble_timed(lrc, trans, "", "test", "Hello", "Singer").unwrap();
         assert!(plain.lines.iter().all(|line| line.words.is_empty()));
+    }
+
+    #[test]
+    fn yrc_keeps_parenthesized_lyric_text() {
+        let yrc = "[0,2000](0,600,0)Before (600,600,0)middle(1200,800,0) after (in chorus)";
+        let parsed = parse_yrc(yrc);
+        assert_eq!(parsed.len(), 1);
+        let joined: String = parsed[0].2.iter().map(|w| w.text.as_str()).collect();
+        assert!(joined.contains("(in chorus)"), "got: {joined}");
+    }
+
+    #[test]
+    fn qrc_assembly_includes_roman_and_translation_without_reuse() {
+        let qrc_plain = "[1000,2000]晴(1000,600)天(1600,600)\n[4000,2000]世(4000,600)界(4600,600)";
+        let timed = crate::qrc::parse_qrc(qrc_plain);
+        let trans = "[00:01.00]Sky\n[00:04.00]World";
+        let roma = "[00:01.00]qing tian\n[00:04.00]shi jie";
+        let r = assemble_qrc(&timed, trans, roma, "QQ逐字", "晴天", "周杰伦").unwrap();
+        assert_eq!(r.lines.len(), 2);
+        assert_eq!(r.lines[0].translation.as_deref(), Some("Sky"));
+        assert_eq!(r.lines[0].romanization.as_deref(), Some("qing tian"));
+        assert_eq!(r.lines[1].romanization.as_deref(), Some("shi jie"));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import MediaPlayer
 
 /// Bridges playback state to the system Now Playing panel and media keys.
@@ -65,11 +65,11 @@ final class NowPlayingCenter {
     }
 
     /// Push a fresh track / state into Control Center and the Now Playing widget.
-    func update(track: Track, duration: Double, elapsed: Double, isPlaying: Bool, artwork: NSImage?) {
+    func update(track: Track, duration: Double, elapsed: Double, isPlaying: Bool, artwork: PlatformImage?) {
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: track.title,
             MPMediaItemPropertyArtist: track.artist.isEmpty ? track.sourceLabel : track.artist,
-            MPMediaItemPropertyAlbumTitle: track.album.isEmpty ? "opus" : track.album,
+            MPMediaItemPropertyAlbumTitle: track.album.isEmpty ? "Opus" : track.album,
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,

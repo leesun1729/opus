@@ -68,6 +68,15 @@ pub struct FallbackAudio {
     pub matched_title: String,
 }
 
+#[derive(Clone, Debug)]
+pub struct BilibiliFavorites {
+    pub title: String,
+    pub tracks: Vec<Track>,
+    pub upper: String,
+    pub skipped_items: usize,
+    pub total_media_count: usize,
+}
+
 pub struct Bilibili {
     client: Client,
     wbi: Mutex<Option<(String, Instant)>>,
@@ -614,94 +623,184 @@ impl Bilibili {
         Err(last_err.unwrap_or_else(|| format!("未在 B站找到与「{}」匹配的完整音源", target.title.trim())))
     }
 
-    pub fn favorites(&self, fid: &str) -> Result<(String, Vec<Track>, Option<String>), String> {
-        let mut all_tracks: Vec<Track> = Vec::new();
-        let mut folder_title = format!("B站收藏夹 {fid}");
-        let mut upper = String::new();
-        let mut note: Option<String> = None;
-        let mut page = 1;
-        while page <= 10 && all_tracks.len() < 300 {
+    pub fn favorites(&self, fid: &str) -> Result<BilibiliFavorites, String> {
+        let limit = crate::model::MAX_IMPORT_TRACKS;
+        // Bilibili rejects `ps > 20` on `fav/resource/list` with code -400.
+        let page_size = 20usize;
+        let fetch_page = |pn: usize| -> Result<Value, String> {
             let params = vec![
                 ("media_id", fid.to_string()),
                 ("platform", "web".to_string()),
-                ("pn", page.to_string()),
-                ("ps", "100".to_string()),
+                ("pn", pn.to_string()),
+                ("ps", page_size.to_string()),
                 ("keyword", String::new()),
                 ("order", "mtime".to_string()),
                 ("type", "0".to_string()),
                 ("tid", "0".to_string()),
             ];
-            let json = self.get_json(API_FAV_LIST, &params, &format!("https://space.bilibili.com/"))?;
-            let data = json.get("data").ok_or("Bilibili 收藏夹无数据")?;
-            if page == 1 {
-                if let Some(info) = data.get("info") {
-                    if let Some(t) = info.get("title").and_then(|t| t.as_str()) {
-                        if !t.trim().is_empty() {
-                            folder_title = t.trim().to_string();
-                        }
-                    }
-                    if let Some(name) = info.pointer("/upper/name").and_then(|n| n.as_str()) {
-                        upper = name.to_string();
-                    }
+            self.get_json(API_FAV_LIST, &params, "https://space.bilibili.com/")
+        };
+
+        let parse_media = |m: &Value| -> Option<Track> {
+            let bvid = m.get("bvid").and_then(|b| b.as_str()).unwrap_or("").to_string();
+            if bvid.is_empty() {
+                return None; // deleted videos
+            }
+            let mtype = m.get("type").and_then(|t| t.as_i64()).unwrap_or(2);
+            if mtype != 2 {
+                return None; // only regular videos carry a DASH audio stream
+            }
+            let title = m.get("title").and_then(|t| t.as_str()).unwrap_or("").trim().to_string();
+            if title.is_empty() || title == "已失效视频" {
+                return None;
+            }
+            let artist = m
+                .pointer("/upper/name")
+                .and_then(|n| n.as_str())
+                .unwrap_or("")
+                .to_string();
+            let cover = normalize_url(m.get("cover").and_then(|c| c.as_str()).unwrap_or(""));
+            let duration_ms = m
+                .get("duration")
+                .and_then(|d| d.as_i64())
+                .map(|d| if d > 100_000 { d } else { d * 1000 })
+                .unwrap_or(0);
+            let play_count = m.pointer("/cnt_info/play").and_then(|p| p.as_i64());
+            Some(Track {
+                id: bvid,
+                source: "bilibili".into(),
+                title,
+                artist,
+                album: String::new(),
+                duration_ms,
+                cover_url: cover,
+                local_path: None,
+                artwork_path: None,
+                preview: false,
+                play_count,
+                extra: None,
+            })
+        };
+
+        let first = fetch_page(1)?;
+        let first_data = first.get("data").ok_or("Bilibili 收藏夹无数据")?;
+        let mut folder_title = format!("B站收藏夹 {fid}");
+        let mut upper = String::new();
+        if let Some(info) = first_data.get("info") {
+            if let Some(t) = info.get("title").and_then(|t| t.as_str()) {
+                if !t.trim().is_empty() {
+                    folder_title = t.trim().to_string();
                 }
             }
+            if let Some(name) = info.pointer("/upper/name").and_then(|n| n.as_str()) {
+                upper = name.to_string();
+            }
+        }
+        let media_count = first_data
+            .pointer("/info/media_count")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0)
+            .max(0) as usize;
+        let first_has_more = first_data.get("has_more").and_then(|h| h.as_bool()).unwrap_or(false);
+
+        let mut page_results: Vec<Option<(Vec<Track>, usize, bool)>> = Vec::new();
+        let parse_page = |data: &Value| -> (Vec<Track>, usize, bool, bool) {
             let medias = data.get("medias").and_then(|m| m.as_array()).cloned().unwrap_or_default();
-            if medias.is_empty() {
-                if page == 1 && data.get("medias").map(|v| v.is_null()).unwrap_or(true) {
-                    note = Some("收藏夹为空或不可见".into());
+            let raw_len = medias.len();
+            let mut tracks = Vec::new();
+            let mut skipped = 0usize;
+            for m in &medias {
+                match parse_media(m) {
+                    Some(t) => tracks.push(t),
+                    None => skipped += 1,
                 }
-                break;
-            }
-            for m in medias {
-                let bvid = m.get("bvid").and_then(|b| b.as_str()).unwrap_or("").to_string();
-                if bvid.is_empty() {
-                    continue; // deleted videos
-                }
-                let mtype = m.get("type").and_then(|t| t.as_i64()).unwrap_or(2);
-                if mtype != 2 {
-                    continue; // only regular videos carry a DASH audio stream
-                }
-                let title = m.get("title").and_then(|t| t.as_str()).unwrap_or("").trim().to_string();
-                if title.is_empty() || title == "已失效视频" {
-                    continue;
-                }
-                let artist = m
-                    .pointer("/upper/name")
-                    .and_then(|n| n.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let cover = normalize_url(m.get("cover").and_then(|c| c.as_str()).unwrap_or(""));
-                let duration_ms = m
-                    .get("duration")
-                    .and_then(|d| d.as_i64())
-                    .map(|d| if d > 100_000 { d } else { d * 1000 })
-                    .unwrap_or(0);
-                let play_count = m.pointer("/cnt_info/play").and_then(|p| p.as_i64());
-                all_tracks.push(Track {
-                    id: bvid,
-                    source: "bilibili".into(),
-                    title,
-                    artist,
-                    album: String::new(),
-                    duration_ms,
-                    cover_url: cover,
-                    local_path: None,
-                    artwork_path: None,
-                    preview: false,
-                    play_count,
-                    extra: None,
-                });
             }
             let has_more = data.get("has_more").and_then(|h| h.as_bool()).unwrap_or(false);
-            if !has_more || all_tracks.len() >= 300 {
-                break;
+            (tracks, skipped, has_more, raw_len == 0)
+        };
+
+        let (t1, s1, hm1, empty1) = parse_page(first_data);
+        page_results.push(Some((t1, s1, hm1)));
+
+        if first_has_more && !empty1 {
+            let desired_raw = if media_count > 0 {
+                media_count.min(limit + 400)
+            } else {
+                limit + 400
+            };
+            let max_last_page = (limit / page_size) + 30;
+            let last_page = ((desired_raw + page_size - 1) / page_size).clamp(2, max_last_page);
+            let page_ceiling = std::sync::atomic::AtomicUsize::new(last_page);
+            let next_page = std::sync::atomic::AtomicUsize::new(2);
+            let slots: Vec<std::sync::Mutex<Option<(Vec<Track>, usize, bool)>>> =
+                (2..=last_page).map(|_| std::sync::Mutex::new(None)).collect();
+
+            std::thread::scope(|scope| {
+                for _ in 0..4usize {
+                    scope.spawn(|| {
+                        loop {
+                            let pn = next_page.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            if pn > page_ceiling.load(std::sync::atomic::Ordering::Relaxed) || pn > last_page {
+                                break;
+                            }
+                            let mut fetched: Option<Value> = None;
+                            for delay_ms in [0u64, 500] {
+                                if delay_ms > 0 {
+                                    std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                                }
+                                if let Ok(v) = fetch_page(pn) {
+                                    fetched = Some(v);
+                                    break;
+                                }
+                            }
+                            if let Some(json) = fetched {
+                                if let Some(data) = json.get("data") {
+                                    let (tracks, skipped, has_more, raw_empty) = parse_page(data);
+                                    if !has_more || raw_empty {
+                                        page_ceiling.fetch_min(pn + 1, std::sync::atomic::Ordering::Relaxed);
+                                    }
+                                    *slots[pn - 2].lock().unwrap() = Some((tracks, skipped, has_more));
+                                }
+                            }
+                        }
+                    });
+                }
+            });
+
+            for slot in slots {
+                page_results.push(slot.into_inner().unwrap());
             }
-            page += 1;
+        }
+
+        let mut all_tracks: Vec<Track> = Vec::new();
+        let mut seen_bv = std::collections::HashSet::new();
+        let mut skipped_items = 0usize;
+        for page in page_results.into_iter().flatten() {
+            skipped_items += page.1;
+            for t in page.0 {
+                if all_tracks.len() >= limit {
+                    break;
+                }
+                // Avoid duplicate BV ids across pages.
+                if seen_bv.insert(t.id.clone()) {
+                    all_tracks.push(t);
+                }
+            }
         }
         if all_tracks.is_empty() {
-            return Err(note.unwrap_or_else(|| "该收藏夹没有可导入的视频".into()));
+            return Err(if media_count == 0 {
+                "收藏夹为空或不可见".into()
+            } else {
+                "该收藏夹没有可导入的视频".into()
+            });
         }
-        Ok((folder_title, all_tracks, upper.into()))
+        Ok(BilibiliFavorites {
+            title: folder_title,
+            tracks: all_tracks,
+            upper,
+            skipped_items,
+            total_media_count: media_count,
+        })
     }
 }
 

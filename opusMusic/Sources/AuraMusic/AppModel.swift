@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 import Observation
 import SwiftUI
@@ -86,9 +85,10 @@ final class AppModel {
     @ObservationIgnored let bridge = CoreBridge.shared
     @ObservationIgnored let settings = AppSettings.shared
     @ObservationIgnored var loadToken = UUID()
+    @ObservationIgnored var beatToken = UUID()
     @ObservationIgnored var searchGeneration = 0
     @ObservationIgnored var toastTask: Task<Void, Never>?
-    @ObservationIgnored var artworkPollTask: Task<Void, Never>?
+    @ObservationIgnored var nowPlayingArtworkToken = UUID()
     @ObservationIgnored var lyricsToken = UUID()
     @ObservationIgnored var prefetchTask: Task<Void, Never>?
     @ObservationIgnored var prefetchKey: String?
@@ -100,14 +100,29 @@ final class AppModel {
     // Navigation & library
     var destination: Destination = .home
     var library = LibraryState() {
+        didSet { rebuildPlaylistTrackIndex() }
+    }
+    /// Kept separate from `library` so `recordPlay` and favorite toggles do not
+    /// invalidate playlist/sidebar views, and never clobber concurrent edits.
+    var favorites: [Track] = [] {
         didSet {
             // Favorites are queried by every visible row. Keep an O(1) lookup
             // index instead of scanning the whole favorites array per row.
-            let next = Set(library.favorites.map(\.key))
+            let next = Set(favorites.map(\.key))
             if next != favoriteKeys { favoriteKeys = next }
         }
     }
+    var recent: [Track] = []
     private var favoriteKeys: Set<String> = []
+    /// O(1) playlist membership lookup keyed by playlist ID so `PlaylistCard`
+    /// never linearly scans large playlists on HomeView redraws.
+    @ObservationIgnored private var playlistTrackKeys: [String: Set<String>] = [:]
+    /// Monotonic counter of explicit playlist mutations on the main actor.
+    @ObservationIgnored var libraryMutationEpoch = 0
+    @ObservationIgnored var recordPlayGeneration = 0
+    @ObservationIgnored private var cacheStatsGeneration = 0
+    /// Missed items from recent imports, keyed by playlist id (bounded map).
+    var importMissed: [String: [String]] = [:]
     var isBootstrapping = true
 
     // Queue & playback
@@ -116,6 +131,7 @@ final class AppModel {
     var pendingTrackKey: String?
     var resolved: ResolveResponse?
     var waveform: [Float] = []
+    var beatAnalysis: BeatAnalysis?
     var playbackError: String?
 
     // Lyrics
@@ -127,6 +143,7 @@ final class AppModel {
     var isImportPresented = false
     var isQueuePresented = false
     var isNowPlayingPresented = false
+    var isFullScreen = false
     var toast: ToastMessage?
 
     // Cache
@@ -154,8 +171,18 @@ final class AppModel {
             }
         }
         engine.onTrackEnded = { [weak self] in self?.trackDidEnd() }
-        engine.onTick = { [weak self] current, duration in self?.timeDidUpdate(current, duration) }
-        engine.onReadyToPlay = { [weak self] in self?.resetAutoSkip() }
+        engine.onReadyToPlay = { [weak self] in
+            guard let self else { return }
+            self.resetAutoSkip()
+            if self.engine.duration > 0 {
+                NowPlayingCenter.shared.updateElapsed(
+                    self.engine.currentTime,
+                    rate: self.engine.isPlaying ? 1.0 : 0.0,
+                    duration: self.engine.duration,
+                    force: true
+                )
+            }
+        }
         engine.onFailure = { [weak self] message in
             self?.handleEngineFailure(message)
         }
@@ -170,8 +197,11 @@ final class AppModel {
 
         if case .success(let state) = bridge.libraryState() {
             library = state
+            favorites = state.favorites
+            recent = state.recent
         }
-        favoriteKeys = Set(library.favorites.map(\.key))
+        rebuildPlaylistTrackIndex()
+        favoriteKeys = Set(favorites.map(\.key))
         if case .success(let q) = bridge.queueState() {
             queue = q
         }
@@ -181,7 +211,7 @@ final class AppModel {
             loadLyrics(for: bestTrack(for: current))
         }
 
-#if DEBUG || AURA_BENCH
+#if os(macOS) && (DEBUG || AURA_BENCH)
         // Demo fixtures own their data and must not race bootstrap's queue updates.
         if let scenario = ProcessInfo.processInfo.environment["AURA_DEMO"], !scenario.isEmpty {
             Task { [weak self] in await self?.runDemoScenario(scenario) }
@@ -202,9 +232,10 @@ final class AppModel {
         // curated playlists (e.g. the LX playlist after a legacy-source migration).
         let showSkeleton = library.playlists.isEmpty
         isBootstrapping = showSkeleton
+        let epochAtStart = libraryMutationEpoch
         let result = await runDetached { CoreBridge.shared.bootstrap() }
         if case .success(let state) = result {
-            library = state
+            applyFullLibrary(state, mergeOnlyIfMutatedSince: epochAtStart)
         }
         isBootstrapping = false
     }
@@ -228,11 +259,11 @@ final class AppModel {
     }
 
     func isCurrentTrack(_ track: Track) -> Bool {
-        queue.current?.key == track.key
+        queue.current?.sameIdentity(as: track) ?? false
     }
 
     func isPlaying(_ track: Track) -> Bool {
-        queue.current?.key == track.key && engine.isPlaying
+        (queue.current?.sameIdentity(as: track) ?? false) && engine.isPlaying
     }
 
     func isFavorite(_ track: Track) -> Bool {
@@ -243,7 +274,19 @@ final class AppModel {
 
     func isPlayingPlaylist(_ playlist: Playlist) -> Bool {
         guard let current = queue.current, engine.isPlaying else { return false }
-        return playlist.tracks.contains { $0.key == current.key }
+        if let keys = playlistTrackKeys[playlist.id] {
+            return keys.contains(current.key)
+        }
+        return playlist.tracks.contains { $0.sameIdentity(as: current) }
+    }
+
+    private func rebuildPlaylistTrackIndex() {
+        var index: [String: Set<String>] = [:]
+        index.reserveCapacity(library.playlists.count)
+        for playlist in library.playlists {
+            index[playlist.id] = Set(playlist.tracks.map(\.key))
+        }
+        playlistTrackKeys = index
     }
 
     func playlist(withId id: String) -> Playlist? {
@@ -251,16 +294,42 @@ final class AppModel {
     }
 
     func bestTrack(for track: Track) -> Track {
-        if let resolved, resolved.track.key == track.key {
+        if let resolved, resolved.track.sameIdentity(as: track) {
             return resolved.track
         }
-        if let t = queue.tracks.first(where: { $0.key == track.key }), t.localPath != nil || t.artworkPath != nil {
+        if let t = queue.tracks.first(where: { $0.sameIdentity(as: track) }), t.localPath != nil || t.artworkPath != nil {
             return t
         }
-        if let t = library.favorites.first(where: { $0.key == track.key }), t.artworkPath != nil {
+        if let t = favorites.first(where: { $0.sameIdentity(as: track) }), t.artworkPath != nil {
             return t
         }
         return track
+    }
+
+    private func applyFullLibrary(_ state: LibraryState, mergeOnlyIfMutatedSince epoch: Int? = nil) {
+        if let epoch, libraryMutationEpoch != epoch {
+            // User imported or edited playlists while bootstrap was running:
+            // merge only genuinely new bootstrap playlists, keep local edits.
+            let existingIds = Set(library.playlists.map(\.id))
+            let additions = state.playlists.filter { !existingIds.contains($0.id) }
+            if !additions.isEmpty {
+                library.playlists.append(contentsOf: additions)
+            }
+            return
+        }
+        library = state
+        favorites = state.favorites
+        recent = state.recent
+        favoriteKeys = Set(state.favorites.map(\.key))
+    }
+
+    private func replacePlaylistInLibrary(_ updated: Playlist) {
+        libraryMutationEpoch += 1
+        if let idx = library.playlists.firstIndex(where: { $0.id == updated.id }) {
+            library.playlists[idx] = updated
+        } else {
+            library.playlists.append(updated)
+        }
     }
 
     // MARK: - Toast
@@ -296,9 +365,20 @@ final class AppModel {
     /// One low-priority job at a time; results only populate Rust's cache and
     /// never replace the current UI state, lyrics, history or Now Playing item.
     private func prefetchUpcoming() {
+        let upcomingCandidate: Track? = {
+            if let next = queue.upNext.first(where: { $0.key != queue.current?.key }) {
+                return next
+            }
+            // With list-loop enabled and the last track playing, warm track #1
+            // so wrapping back to the start has no cold-resolve gap.
+            if queue.repeatMode == "all" {
+                return queue.tracks.first(where: { $0.key != queue.current?.key })
+            }
+            return nil
+        }()
         guard prefetchTask == nil, !isResolving, playbackError == nil,
               let current = queue.current, resolved?.track.key == current.key,
-              let upcoming = queue.upNext.first(where: { $0.key != current.key }) else { return }
+              let upcoming = upcomingCandidate else { return }
         let key = upcoming.key
         guard ["bilibili", "netease", "qq", "kugou", "kuwo", "migu"].contains(upcoming.source.lowercased()),
               !prefetchDoneKeys.contains(key) else { return }
@@ -385,6 +465,7 @@ final class AppModel {
         if resolved?.track.key != track.key {
             resolved = nil
             waveform = []
+            beatAnalysis = AudioBeatAnalyzer.shared.cached(for: track.key)
         }
         let target = bestTrack(for: track)
         loadLyrics(for: target)
@@ -400,11 +481,14 @@ final class AppModel {
                 self.resolved = response
                 self.waveform = response.waveform ?? []
                 let playable = response.track
+                let localURL = URL(fileURLWithPath: response.localPath)
+                let durationSec = Double(response.durationMs) / 1000.0
+                self.loadBeatAnalysis(url: localURL, key: track.key, waveform: self.waveform, duration: durationSec)
                 self.engine.load(
-                    url: URL(fileURLWithPath: response.localPath),
+                    url: localURL,
                     key: track.key,
                     autoplay: shouldPlay,
-                    durationHint: Double(response.durationMs) / 1000.0
+                    durationHint: durationSec
                 )
                 self.pushNowPlaying(track: playable, elapsed: 0, playing: shouldPlay)
                 self.recordPlay(playable)
@@ -430,6 +514,25 @@ final class AppModel {
                     self.showToast("无法播放：\(error.message)", icon: "exclamationmark.triangle.fill")
                 }
             }
+        }
+    }
+
+    private func loadBeatAnalysis(url: URL, key: String, waveform: [Float], duration: Double) {
+        if let cached = AudioBeatAnalyzer.shared.cached(for: key) {
+            beatAnalysis = cached
+            return
+        }
+        let token = UUID()
+        beatToken = token
+        Task { [weak self] in
+            let analysis = await AudioBeatAnalyzer.shared.analyze(
+                url: url,
+                key: key,
+                fallbackWaveform: waveform,
+                duration: duration
+            )
+            guard let self, self.beatToken == token, self.queue.current?.key == key else { return }
+            self.beatAnalysis = analysis
         }
     }
 
@@ -655,10 +758,6 @@ final class AppModel {
         }
     }
 
-    func timeDidUpdate(_ current: Double, _ duration: Double) {
-        NowPlayingCenter.shared.updateElapsed(current, rate: engine.isPlaying ? 1.0 : 0.0, duration: duration)
-    }
-
     // MARK: - Lyrics
 
     /// Fetch synced lyrics for the current track in the background (cached in Rust).
@@ -701,36 +800,31 @@ final class AppModel {
     // MARK: - Now Playing metadata
 
     func pushNowPlaying(track: Track, elapsed: Double, playing: Bool) {
-        let key = ArtworkStore.cacheKey(for: track)
-        let image = ArtworkStore.shared.images[key]
+        let token = UUID()
+        nowPlayingArtworkToken = token
         let duration = engine.duration > 0 && engine.itemKey == track.key ? engine.duration : track.durationSeconds
+        let cached = ArtworkStore.shared.cachedImage(for: track, maxPixel: 512)
         NowPlayingCenter.shared.update(
             track: track,
             duration: duration,
             elapsed: elapsed,
             isPlaying: playing,
-            artwork: image
+            artwork: cached
         )
-        if image == nil && !key.isEmpty {
-            ArtworkStore.shared.load(for: track)
-            artworkPollTask?.cancel()
-            artworkPollTask = Task { [weak self] in
-                for _ in 0..<24 {
-                    try? await Task.sleep(nanoseconds: 250_000_000)
-                    if Task.isCancelled { return }
-                    guard let self, self.queue.current?.key == track.key else { return }
-                    if let loaded = ArtworkStore.shared.images[key] {
-                        let dur = self.engine.duration > 0 ? self.engine.duration : track.durationSeconds
-                        NowPlayingCenter.shared.update(
-                            track: track,
-                            duration: dur,
-                            elapsed: self.engine.currentTime,
-                            isPlaying: self.engine.isPlaying,
-                            artwork: loaded
-                        )
-                        return
-                    }
-                }
+        guard cached == nil else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            if let image = await ArtworkStore.shared.image(for: track, maxPixel: 512) {
+                guard self.nowPlayingArtworkToken == token,
+                      self.queue.current?.sameIdentity(as: track) ?? false else { return }
+                let dur = self.engine.duration > 0 ? self.engine.duration : track.durationSeconds
+                NowPlayingCenter.shared.update(
+                    track: track,
+                    duration: dur,
+                    elapsed: self.engine.currentTime,
+                    isPlaying: self.engine.isPlaying,
+                    artwork: image
+                )
             }
         }
     }
@@ -776,6 +870,7 @@ final class AppModel {
     /// after the queue has been cleared or emptied.
     private func resetPlayback() {
         loadToken = UUID()
+        beatToken = UUID()
         wantsPlayback = false
         resetAutoSkip()
         pendingTrackKey = nil
@@ -783,11 +878,11 @@ final class AppModel {
         lyricsToken = UUID()
         lyrics = nil
         isLoadingLyrics = false
-        artworkPollTask?.cancel()
-        artworkPollTask = nil
+        nowPlayingArtworkToken = UUID()
         engine.stop()
         resolved = nil
         waveform = []
+        beatAnalysis = nil
         playbackError = nil
         NowPlayingCenter.shared.clear()
     }
@@ -836,20 +931,17 @@ final class AppModel {
 
     func refreshLibrary() {
         if case .success(let state) = bridge.libraryState() {
-            library = state
+            applyFullLibrary(state)
         }
     }
 
     func createPlaylist(named rawName: String) {
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
-        let oldIds = Set(library.playlists.map(\.id))
         switch bridge.createPlaylist(name: name) {
-        case .success(let state):
-            library = state
-            if let created = state.playlists.first(where: { !oldIds.contains($0.id) }) {
-                withAnimation(.easeInOut(duration: 0.22)) { destination = .playlist(created.id) }
-            }
+        case .success(let created):
+            replacePlaylistInLibrary(created)
+            withAnimation(.easeInOut(duration: 0.22)) { destination = .playlist(created.id) }
             showToast("已创建歌单「\(name)」", icon: "plus.circle.fill")
         case .failure(let error):
             showToast(error.message, icon: "exclamationmark.triangle.fill")
@@ -859,8 +951,9 @@ final class AppModel {
     func deletePlaylist(id: String) {
         guard let target = playlist(withId: id) else { return }
         switch bridge.deletePlaylist(id: id) {
-        case .success(let state):
-            library = state
+        case .success:
+            libraryMutationEpoch += 1
+            library.playlists.removeAll { $0.id == id }
             if destination == .playlist(id) {
                 withAnimation(.easeInOut(duration: 0.22)) { destination = .home }
             }
@@ -874,8 +967,8 @@ final class AppModel {
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
         switch bridge.renamePlaylist(id: id, name: name) {
-        case .success(let state):
-            library = state
+        case .success(let updated):
+            replacePlaylistInLibrary(updated)
             showToast("歌单已重命名", icon: "pencil")
         case .failure(let error):
             showToast(error.message, icon: "exclamationmark.triangle.fill")
@@ -886,8 +979,8 @@ final class AppModel {
         let t = bestTrack(for: track)
         let wasFavorite = isFavorite(track)
         switch bridge.toggleFavorite(t) {
-        case .success(let state):
-            library = state
+        case .success(let res):
+            favorites = res.favorites
             showToast(wasFavorite ? "已取消收藏" : "已添加到收藏", icon: wasFavorite ? "heart" : "heart.fill")
         case .failure(let error):
             showToast(error.message, icon: "exclamationmark.triangle.fill")
@@ -899,9 +992,9 @@ final class AppModel {
         let before = target.tracks.count
         let t = bestTrack(for: track)
         switch bridge.addTracks(playlistId: playlistId, tracks: [t]) {
-        case .success(let state):
-            library = state
-            let after = playlist(withId: playlistId)?.tracks.count ?? before
+        case .success(let updated):
+            replacePlaylistInLibrary(updated)
+            let after = updated.tracks.count
             if after > before {
                 showToast("已添加到「\(target.name)」", icon: "text.badge.plus")
             } else {
@@ -914,8 +1007,8 @@ final class AppModel {
 
     func removeTrackFromPlaylist(playlistId: String, trackKey: String) {
         switch bridge.removeTrack(playlistId: playlistId, trackKey: trackKey) {
-        case .success(let state):
-            library = state
+        case .success(let updated):
+            replacePlaylistInLibrary(updated)
         case .failure(let error):
             showToast(error.message, icon: "exclamationmark.triangle.fill")
         }
@@ -927,20 +1020,23 @@ final class AppModel {
               let to = playlist.tracks.firstIndex(where: { $0.key == toKey }),
               from != to else { return }
         switch bridge.moveTrack(playlistId: playlistId, from: from, to: to) {
-        case .success(let state):
-            library = state
+        case .success(let updated):
+            replacePlaylistInLibrary(updated)
         case .failure(let error):
             showToast(error.message, icon: "exclamationmark.triangle.fill")
         }
     }
 
     func recordPlay(_ track: Track) {
+        recordPlayGeneration += 1
+        let generation = recordPlayGeneration
         Task { [weak self] in
             let result = await Task.detached(priority: .utility) {
                 CoreBridge.shared.recordPlay(track)
             }.value
-            if case .success(let state) = result {
-                self?.library = state
+            guard let self, generation == self.recordPlayGeneration, case .success(let res) = result else { return }
+            if self.recent != res.recent {
+                self.recent = res.recent
             }
         }
     }
@@ -1022,20 +1118,31 @@ final class AppModel {
         )
         let result = await runDetached { CoreBridge.shared.importPlaylist(request) }
         if case .success(let response) = result {
-            if case .success(let state) = bridge.libraryState() {
-                library = state
+            replacePlaylistInLibrary(response.playlist)
+            if response.missed.isEmpty {
+                importMissed[response.playlist.id] = nil
+            } else {
+                importMissed[response.playlist.id] = response.missed
+                // Keep only a bounded number of playlists' missed lists in memory.
+                let keys = Array(importMissed.keys)
+                for key in keys where importMissed.count > 8 {
+                    if key != response.playlist.id {
+                        importMissed[key] = nil
+                    }
+                }
             }
             withAnimation(.easeInOut(duration: 0.22)) {
                 destination = .playlist(response.playlist.id)
             }
             var text = "已导入「\(response.playlist.name)」共 \(response.playlist.tracks.count) 首"
             if !response.missed.isEmpty {
-                text += "，\(response.missed.count) 首未找到"
+                text += "，\(response.missed.count) 首未匹配（详情见歌单顶部说明）"
+            } else if let note = response.notice, !note.isEmpty {
+                text = note
             }
-            showToast(text, icon: "checkmark.circle.fill")
-            if response.missed.isEmpty, let notice = response.notice, !notice.isEmpty {
-                showToast(notice, icon: "info.circle.fill")
-            }
+            // Truncate only the toast text length; full detail stays on the playlist page.
+            let toastText = text.count > 140 ? String(text.prefix(140)) + "…" : text
+            showToast(toastText, icon: response.missed.isEmpty ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
         }
         return result
     }
@@ -1043,8 +1150,16 @@ final class AppModel {
     // MARK: - Cache
 
     func refreshCacheStats() {
-        if case .success(let stats) = bridge.cacheStats() {
-            cacheStats = stats
+        cacheStatsGeneration += 1
+        let generation = cacheStatsGeneration
+        Task { [weak self] in
+            let result = await Task.detached(priority: .utility) {
+                CoreBridge.shared.cacheStats()
+            }.value
+            guard let self, generation == self.cacheStatsGeneration else { return }
+            if case .success(let stats) = result {
+                self.cacheStats = stats
+            }
         }
     }
 

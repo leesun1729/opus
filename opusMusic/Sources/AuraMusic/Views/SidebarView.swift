@@ -8,7 +8,6 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            brandHeader
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 3) {
                     navRow(.home, title: "现在就听", symbol: "house.fill")
@@ -58,7 +57,11 @@ struct SidebarView: View {
                     }
                 }
                 .padding(.horizontal, 6)
-                .padding(.top, 4)
+#if os(macOS)
+                .padding(.top, 36)
+#else
+                .padding(.top, 10)
+#endif
                 .padding(.bottom, 12)
             }
             footer
@@ -68,10 +71,10 @@ struct SidebarView: View {
         .padding(.bottom, 12)
         .frame(width: 238, alignment: .topLeading)
         .frame(maxHeight: .infinity, alignment: .topLeading)
-        .auraGlass(cornerRadius: 26, tint: Color.black.opacity(0.16))
+        .auraGlass(cornerRadius: 26, tint: Color.auraGlassTint)
         .overlay(
             RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.8)
+                .strokeBorder(Color.auraStroke, lineWidth: 0.8)
                 .allowsHitTesting(false)
         )
         .alert("新建歌单", isPresented: $isNewPlaylistPrompt) {
@@ -101,20 +104,6 @@ struct SidebarView: View {
             get: { pendingDelete != nil },
             set: { if !$0 { pendingDelete = nil } }
         )
-    }
-
-    private var brandHeader: some View {
-        HStack(spacing: 10) {
-            OpusLogo(size: 30)
-                .shadow(color: Color(red: 0.42, green: 0.24, blue: 0.92).opacity(0.45), radius: 10, y: 4)
-            Text("opus")
-                .font(.aura(17, .heavy))
-                .foregroundStyle(Color.auraText)
-            Spacer(minLength: 0)
-        }
-        .padding(.top, 32)
-        .padding(.bottom, 14)
-        .padding(.horizontal, 8)
     }
 
     private func navRow(_ destination: AppModel.Destination, title: String, symbol: String) -> some View {
@@ -198,21 +187,18 @@ struct SidebarView: View {
                         .font(.aura(12.5, .medium))
                         .foregroundStyle(model.destination == .settings ? Color.auraText : Color.auraSecondary)
                     Spacer(minLength: 0)
-                    Text("⌘,")
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .foregroundStyle(Color.auraTertiary)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(Color.white.opacity(model.destination == .settings ? 0.09 : 0))
+                        .fill(Color.primary.opacity(model.destination == .settings ? 0.08 : 0))
                 )
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("打开设置 (⌘,)")
+            .help("打开设置")
         }
     }
 }
@@ -236,11 +222,11 @@ private struct SidebarImportButtonStyle: ButtonStyle {
                 .padding(.vertical, 4)
                 .background(
                     Capsule(style: .continuous)
-                        .fill(Color.white.opacity(configuration.isPressed ? 0.16 : (hovering ? 0.12 : 0.07)))
+                        .fill(Color.primary.opacity(configuration.isPressed ? 0.12 : (hovering ? 0.08 : 0.05)))
                 )
                 .overlay(
                     Capsule(style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6)
+                        .strokeBorder(Color.auraStroke, lineWidth: 0.6)
                 )
                 .scaleEffect(configuration.isPressed ? 0.95 : 1)
                 .contentShape(Capsule())
@@ -265,7 +251,7 @@ private struct SidebarNavRow<Content: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(selected ? Color.white.opacity(0.11) : Color.white.opacity(hovering ? 0.055 : 0))
+                        .fill(selected ? Color.primary.opacity(0.09) : Color.primary.opacity(hovering ? 0.045 : 0))
                 )
                 .contentShape(Rectangle())
         }

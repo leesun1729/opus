@@ -2,6 +2,11 @@ import AVFoundation
 import Foundation
 import Observation
 
+extension Notification.Name {
+    /// Posted on every explicit seek (`PlayerEngine.seek`) so web lyrics jump immediately.
+    static let auraPlayerDidSeek = Notification.Name("opus.playerDidSeek")
+}
+
 /// Owns the AVPlayer and exposes observable transport state.
 @MainActor
 @Observable
@@ -17,6 +22,10 @@ final class PlayerEngine {
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var endObserver: NSObjectProtocol?
     @ObservationIgnored private var failureObserver: NSObjectProtocol?
+#if os(iOS)
+    @ObservationIgnored private var interruptionObserver: NSObjectProtocol?
+    @ObservationIgnored private var routeChangeObserver: NSObjectProtocol?
+#endif
     @ObservationIgnored private var itemObservation: NSKeyValueObservation?
     @ObservationIgnored private var currentItemId: ObjectIdentifier?
     @ObservationIgnored private var tickObservers: [UUID: (Double, Double) -> Void] = [:]
@@ -38,14 +47,17 @@ final class PlayerEngine {
     init() {
         player.actionAtItemEnd = .pause
         player.volume = Float(volume)
-        player.automaticallyWaitsToMinimizeStalling = true
+        // Playback always uses local cached files; waiting to minimize stalling
+        // only adds avoidable startup delay for local AVPlayerItems.
+        player.automaticallyWaitsToMinimizeStalling = false
+        PlatformAudioSession.configureForPlayback()
 
         timeObserver = player.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.2, preferredTimescale: 600),
             queue: .main
         ) { [weak self] time in
             let seconds = time.seconds
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 self?.tick(seconds)
             }
         }
@@ -77,6 +89,45 @@ final class PlayerEngine {
                 self.onFailure?(text)
             }
         }
+#if os(iOS)
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let typeRaw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            let optionsRaw = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt
+            MainActor.assumeIsolated {
+                guard let self, let typeRaw,
+                      let type = AVAudioSession.InterruptionType(rawValue: typeRaw) else { return }
+                switch type {
+                case .began:
+                    self.pause()
+                case .ended:
+                    if let optionsRaw,
+                       AVAudioSession.InterruptionOptions(rawValue: optionsRaw).contains(.shouldResume) {
+                        PlatformAudioSession.activateIfNeeded()
+                        self.play()
+                    }
+                @unknown default:
+                    break
+                }
+            }
+        }
+
+        routeChangeObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let reasonRaw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            MainActor.assumeIsolated {
+                guard let self, let reasonRaw,
+                      AVAudioSession.RouteChangeReason(rawValue: reasonRaw) == .oldDeviceUnavailable else { return }
+                self.pause()
+            }
+        }
+#endif
     }
 
     deinit {
@@ -123,6 +174,7 @@ final class PlayerEngine {
 
         player.replaceCurrentItem(with: item)
         if autoplay {
+            PlatformAudioSession.activateIfNeeded()
             player.play()
             isPlaying = true
         } else {
@@ -154,6 +206,7 @@ final class PlayerEngine {
 
     func play() {
         guard player.currentItem != nil else { return }
+        PlatformAudioSession.activateIfNeeded()
         if duration > 0, currentTime >= duration - 0.05 {
             currentTime = 0
             player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
@@ -181,6 +234,17 @@ final class PlayerEngine {
         let target = CMTime(seconds: clamped, preferredTimescale: 600)
         player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
         pushTick()
+        NotificationCenter.default.post(name: .auraPlayerDidSeek, object: NSNumber(value: clamped))
+    }
+
+    /// Exact live AVPlayer clock for syncing external lyric renderers (not the
+    /// 5 Hz cached `currentTime` property).
+    func clockSnapshot() -> (time: Double, isPlaying: Bool, rate: Double) {
+        guard player.currentItem != nil else { return (0, false, 1) }
+        let seconds = player.currentTime().seconds
+        let t = seconds.isFinite && seconds >= 0 ? seconds : currentTime
+        let r = Double(player.rate)
+        return (t, r > 0.001, r > 0.001 ? r : 1.0)
     }
 
     func replay() {
@@ -206,7 +270,15 @@ final class PlayerEngine {
     private func tick(_ seconds: Double) {
         guard player.currentItem != nil else { return }
         if seconds.isFinite && seconds >= 0 {
-            currentTime = seconds
+            let changed = abs(currentTime - seconds) >= 0.01
+            if !changed && !isPlaying {
+                return
+            }
+            if changed {
+                currentTime = seconds
+            }
+        } else if !isPlaying {
+            return
         }
         pushTick()
     }

@@ -1,8 +1,10 @@
-import AppKit
 import SwiftUI
 
 struct TrackRow: View {
     @Environment(AppModel.self) private var model
+#if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+#endif
     let track: Track
     var context: [Track]? = nil
     var number: Int? = nil
@@ -11,6 +13,14 @@ struct TrackRow: View {
     var isInPlaylistId: String? = nil
 
     @AuraState private var hovering = false
+
+    private var isCompact: Bool {
+#if os(iOS)
+        horizontalSizeClass == .compact
+#else
+        false
+#endif
+    }
 
     private var isCurrent: Bool { model.isCurrentTrack(track) }
     private var isPlayingNow: Bool { model.isPlaying(track) }
@@ -48,7 +58,7 @@ struct TrackRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            if showAlbum {
+            if showAlbum && !isCompact {
                 Text(track.album)
                     .font(.aura(12.5))
                     .foregroundStyle(Color.auraSecondary)
@@ -66,7 +76,7 @@ struct TrackRow: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .opacity(isFavorite || hovering ? 1 : 0)
+            .opacity(isFavorite || hovering || isCompact ? 1 : 0)
             .help(isFavorite ? "取消收藏" : "添加到收藏")
 
             Text(Fmt.duration(durationMs))
@@ -80,7 +90,7 @@ struct TrackRow: View {
         .frame(height: 56)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isCurrent ? Color.white.opacity(0.055) : Color.white.opacity(hovering ? 0.055 : 0))
+                .fill(isCurrent ? Color.auraAccent.opacity(0.08) : Color.primary.opacity(hovering ? 0.05 : 0))
         )
         .contentShape(Rectangle())
         .onTapGesture { primaryAction() }
@@ -174,8 +184,7 @@ struct TrackRow: View {
 
     private func copyInfo() {
         let text = track.artist.isEmpty ? track.title : "\(track.title) - \(track.artist)"
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        PlatformPasteboard.copy(text)
         model.showToast("已复制歌曲信息", icon: "doc.on.doc")
     }
 }

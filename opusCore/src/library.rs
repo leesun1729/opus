@@ -1,6 +1,9 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -31,9 +34,20 @@ impl LibraryPersist {
     }
 }
 
-pub struct Library {
+enum SaveMsg {
+    Wake,
+    Shutdown,
+}
+
+struct LibraryShared {
     state: Mutex<LibraryPersist>,
     file: PathBuf,
+}
+
+pub struct Library {
+    shared: Arc<LibraryShared>,
+    tx: Option<mpsc::Sender<SaveMsg>>,
+    worker: Option<JoinHandle<()>>,
 }
 
 impl Library {
@@ -48,98 +62,122 @@ impl Library {
                 let _ = atomic_write(&file, &bytes);
             }
         }
-        Library {
+        let shared = Arc::new(LibraryShared {
             state: Mutex::new(persist),
             file,
+        });
+        let (tx, rx) = mpsc::channel();
+        let worker_shared = Arc::clone(&shared);
+        let worker = std::thread::Builder::new()
+            .name("library-save".into())
+            .spawn(move || run_saver_loop(rx, &worker_shared))
+            .ok();
+        Library {
+            shared,
+            tx: Some(tx),
+            worker,
         }
     }
 
-    pub fn save_locked(&self, state: &LibraryPersist) {
-        if let Ok(bytes) = serde_json::to_vec(state) {
-            let _ = atomic_write(&self.file, &bytes);
+    pub(crate) fn request_save(&self) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(SaveMsg::Wake);
         }
+    }
+
+    /// Synchronously persist current state (used by tests and shutdown flush).
+    pub fn flush(&self) {
+        flush_now(&self.shared);
     }
 
     pub fn state(&self) -> LibraryState {
-        self.state.lock().unwrap().to_state()
+        self.shared.state.lock().unwrap().to_state()
     }
 
-    pub fn create_playlist(&self, name: &str) -> Result<LibraryState, String> {
+    pub fn create_playlist(&self, name: &str) -> Result<Playlist, String> {
         let name = name.trim();
         if name.is_empty() {
             return Err("歌单名称不能为空".into());
         }
-        let mut guard = self.state.lock().unwrap();
-        guard.playlists.push(Playlist {
+        let mut guard = self.shared.state.lock().unwrap();
+        let playlist = Playlist {
             id: new_playlist_id(),
             name: name.to_string(),
             source: "user".into(),
             tracks: Vec::new(),
             created_at: now_millis(),
-        });
-        self.save_locked(&guard);
-        Ok(guard.to_state())
+            note: None,
+        };
+        guard.playlists.push(playlist.clone());
+        drop(guard);
+        self.request_save();
+        Ok(playlist)
     }
 
-    /// Used by importers: push a fully formed playlist and return its id.
-    pub fn add_playlist(&self, mut playlist: Playlist) -> Result<(LibraryState, String), String> {
-        let mut guard = self.state.lock().unwrap();
+    /// Used by importers: push a fully formed playlist and return the saved copy.
+    pub fn add_playlist(&self, mut playlist: Playlist) -> Result<Playlist, String> {
+        let mut guard = self.shared.state.lock().unwrap();
         if playlist.id.is_empty() {
             playlist.id = new_playlist_id();
         }
-        let id = playlist.id.clone();
-        guard.playlists.push(playlist);
-        self.save_locked(&guard);
-        Ok((guard.to_state(), id))
+        guard.playlists.push(playlist.clone());
+        let saved = playlist;
+        drop(guard);
+        self.request_save();
+        Ok(saved)
     }
 
-    pub fn delete_playlist(&self, id: &str) -> Result<LibraryState, String> {
-        let mut guard = self.state.lock().unwrap();
+    pub fn delete_playlist(&self, id: &str) -> Result<(), String> {
+        let mut guard = self.shared.state.lock().unwrap();
         let before = guard.playlists.len();
         guard.playlists.retain(|p| p.id != id);
         if guard.playlists.len() == before {
             return Err("歌单不存在".into());
         }
-        self.save_locked(&guard);
-        Ok(guard.to_state())
+        drop(guard);
+        self.request_save();
+        Ok(())
     }
 
-    pub fn rename_playlist(&self, id: &str, name: &str) -> Result<LibraryState, String> {
+    pub fn rename_playlist(&self, id: &str, name: &str) -> Result<Playlist, String> {
         let name = name.trim();
         if name.is_empty() {
             return Err("歌单名称不能为空".into());
         }
-        let mut guard = self.state.lock().unwrap();
-        let playlist = guard.playlists.iter_mut().find(|p| p.id == id).ok_or("歌单不存在")?;
+        let mut guard = self.shared.state.lock().unwrap();
+        let playlist = guard
+            .playlists
+            .iter_mut()
+            .find(|p| p.id == id)
+            .ok_or("歌单不存在")?;
         playlist.name = name.to_string();
-        self.save_locked(&guard);
-        Ok(guard.to_state())
+        let updated = playlist.clone();
+        drop(guard);
+        self.request_save();
+        Ok(updated)
     }
 
-    pub fn add_tracks(&self, playlist_id: &str, tracks: Vec<Track>) -> Result<LibraryState, String> {
-        let mut guard = self.state.lock().unwrap();
+    pub fn add_tracks(&self, playlist_id: &str, tracks: Vec<Track>) -> Result<Playlist, String> {
+        let mut guard = self.shared.state.lock().unwrap();
         let playlist = guard
             .playlists
             .iter_mut()
             .find(|p| p.id == playlist_id)
             .ok_or("歌单不存在")?;
-        let mut added = 0usize;
+        let mut existing: HashSet<String> = playlist.tracks.iter().map(|t| t.key()).collect();
         for t in tracks {
-            if playlist.tracks.iter().any(|x| x.key() == t.key()) {
-                continue;
+            if existing.insert(t.key()) {
+                playlist.tracks.push(t);
             }
-            playlist.tracks.push(t);
-            added += 1;
         }
-        if added == 0 && !playlist.tracks.is_empty() {
-            return Ok(guard.to_state());
-        }
-        self.save_locked(&guard);
-        Ok(guard.to_state())
+        let updated = playlist.clone();
+        drop(guard);
+        self.request_save();
+        Ok(updated)
     }
 
-    pub fn remove_track(&self, playlist_id: &str, track_key: &str) -> Result<LibraryState, String> {
-        let mut guard = self.state.lock().unwrap();
+    pub fn remove_track(&self, playlist_id: &str, track_key: &str) -> Result<Playlist, String> {
+        let mut guard = self.shared.state.lock().unwrap();
         let playlist = guard
             .playlists
             .iter_mut()
@@ -150,12 +188,14 @@ impl Library {
         } else {
             return Err("歌单中没有这首歌曲".into());
         }
-        self.save_locked(&guard);
-        Ok(guard.to_state())
+        let updated = playlist.clone();
+        drop(guard);
+        self.request_save();
+        Ok(updated)
     }
 
-    pub fn move_track(&self, playlist_id: &str, from: usize, to: usize) -> Result<LibraryState, String> {
-        let mut guard = self.state.lock().unwrap();
+    pub fn move_track(&self, playlist_id: &str, from: usize, to: usize) -> Result<Playlist, String> {
+        let mut guard = self.shared.state.lock().unwrap();
         let playlist = guard
             .playlists
             .iter_mut()
@@ -166,34 +206,91 @@ impl Library {
         }
         let item = playlist.tracks.remove(from);
         playlist.tracks.insert(to, item);
-        self.save_locked(&guard);
-        Ok(guard.to_state())
+        let updated = playlist.clone();
+        drop(guard);
+        self.request_save();
+        Ok(updated)
     }
 
-    pub fn toggle_favorite(&self, track: Track) -> LibraryState {
-        let mut guard = self.state.lock().unwrap();
-        if let Some(pos) = guard.favorites.iter().position(|t| t.key() == track.key()) {
+    pub fn toggle_favorite(&self, track: Track) -> Vec<Track> {
+        let mut guard = self.shared.state.lock().unwrap();
+        let key = track.key();
+        if let Some(pos) = guard.favorites.iter().position(|t| t.key() == key) {
             guard.favorites.remove(pos);
         } else {
             guard.favorites.insert(0, track);
         }
-        self.save_locked(&guard);
-        guard.to_state()
+        let favorites = guard.favorites.clone();
+        drop(guard);
+        self.request_save();
+        favorites
     }
 
-    pub fn record_play(&self, track: Track) -> LibraryState {
-        let mut guard = self.state.lock().unwrap();
-        guard.recent.retain(|t| t.key() != track.key());
+    pub fn record_play(&self, track: Track) -> Vec<Track> {
+        let mut guard = self.shared.state.lock().unwrap();
+        let key = track.key();
+        guard.recent.retain(|t| t.key() != key);
         guard.recent.insert(0, track);
         guard.recent.truncate(40);
-        self.save_locked(&guard);
-        guard.to_state()
+        let recent = guard.recent.clone();
+        drop(guard);
+        self.request_save();
+        recent
     }
 
     /// Snapshot guard helpers for bootstrap (which mutates playlists directly).
     pub fn lock(&self) -> std::sync::MutexGuard<'_, LibraryPersist> {
-        self.state.lock().unwrap()
+        self.shared.state.lock().unwrap()
     }
+}
+
+impl Drop for Library {
+    fn drop(&mut self) {
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send(SaveMsg::Shutdown);
+            drop(tx);
+        }
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        } else {
+            flush_now(&self.shared);
+        }
+    }
+}
+
+fn flush_now(shared: &LibraryShared) {
+    let snapshot = shared.state.lock().unwrap().clone();
+    if let Ok(bytes) = serde_json::to_vec(&snapshot) {
+        let _ = atomic_write(&shared.file, &bytes);
+    }
+}
+
+/// Single background writer per library. Bursts of mutations (e.g. rapid track
+/// changes triggering `record_play`) coalesce into at most a few writes instead
+/// of rewriting the whole `library.json` on every action on the caller thread.
+fn run_saver_loop(rx: mpsc::Receiver<SaveMsg>, shared: &LibraryShared) {
+    'outer: while let Ok(msg) = rx.recv() {
+        match msg {
+            SaveMsg::Shutdown => break 'outer,
+            SaveMsg::Wake => {
+                let burst_start = Instant::now();
+                loop {
+                    match rx.recv_timeout(Duration::from_millis(200)) {
+                        Ok(SaveMsg::Wake) => {
+                            if burst_start.elapsed() >= Duration::from_millis(1200) {
+                                break;
+                            }
+                        }
+                        Ok(SaveMsg::Shutdown) => break 'outer,
+                        Err(mpsc::RecvTimeoutError::Timeout) => break,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break 'outer,
+                    }
+                }
+                flush_now(shared);
+            }
+        }
+    }
+    flush_now(shared);
 }
 
 fn new_playlist_id() -> String {
@@ -267,8 +364,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("aura_lib_test_{}", now_millis()));
         let _ = std::fs::create_dir_all(&dir);
         let lib = Library::new(dir.clone());
-        let state = lib.create_playlist("我的歌单").unwrap();
-        let pid = state.playlists[0].id.clone();
+        let created = lib.create_playlist("我的歌单").unwrap();
+        let pid = created.id;
         lib.add_tracks(&pid, vec![track("1"), track("2"), track("1")]).unwrap();
         lib.move_track(&pid, 0, 1).unwrap();
         lib.remove_track(&pid, "bilibili:2").unwrap();
@@ -280,9 +377,12 @@ mod tests {
         assert_eq!(st.favorites.len(), 1);
         assert_eq!(st.recent[0].id, "1");
         lib.rename_playlist(&pid, "新名字").unwrap();
+        // Flush background writer before opening a second reader in-process.
+        lib.flush();
         let lib2 = Library::new(dir);
         let st2 = lib2.state();
         assert_eq!(st2.playlists[0].name, "新名字");
+        assert_eq!(st2.recent[0].id, "1");
         lib2.delete_playlist(&pid).unwrap();
         assert!(lib2.state().playlists.is_empty());
     }

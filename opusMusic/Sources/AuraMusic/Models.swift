@@ -19,6 +19,8 @@ struct Track: Codable, Identifiable, Hashable, Sendable {
     var extra: String? = nil
 
     var key: String { "\(source):\(id)" }
+    /// Identity comparison without allocating `"source:id"` strings.
+    func sameIdentity(as other: Track) -> Bool { id == other.id && source == other.source }
     var durationSeconds: Double { max(0, Double(durationMs) / 1000.0) }
     var isLocal: Bool { source == "local" }
 
@@ -69,6 +71,7 @@ struct Playlist: Codable, Identifiable, Hashable, Sendable {
     var source: String = ""
     var tracks: [Track] = []
     var createdAt: Int64 = 0
+    var note: String? = nil
 
     var totalDurationMs: Int { tracks.reduce(0) { $0 + max(0, $1.durationMs) } }
 
@@ -110,14 +113,52 @@ struct QueueView: Codable, Sendable {
     var atEnd: Bool
     var total: Int
 
+    enum CodingKeys: String, CodingKey {
+        case tracks, current, currentIndex, upNextIndices, shuffle, repeatMode, atEnd, total
+    }
+
     static let empty = QueueView(
         tracks: [], current: nil, currentIndex: nil, upNext: [], upNextIndices: [],
-        shuffle: false, repeatMode: "off", atEnd: false, total: 0
+        shuffle: false, repeatMode: "all", atEnd: false, total: 0
     )
 
     func indexInTracks(of key: String) -> Int? {
         tracks.firstIndex { $0.key == key }
     }
+}
+
+extension QueueView {
+    /// Rust skips serializing `up_next`; derive it from `tracks` + `upNextIndices`
+    /// so each track list crosses the C ABI JSON bridge only once.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedTracks = try c.decodeIfPresent([Track].self, forKey: .tracks) ?? []
+        let decodedIndices = try c.decodeIfPresent([Int].self, forKey: .upNextIndices) ?? []
+        let decodedTotal = try c.decodeIfPresent(Int.self, forKey: .total) ?? decodedTracks.count
+        tracks = decodedTracks
+        current = try c.decodeIfPresent(Track.self, forKey: .current)
+        currentIndex = try c.decodeIfPresent(Int.self, forKey: .currentIndex)
+        upNextIndices = decodedIndices
+        shuffle = try c.decodeIfPresent(Bool.self, forKey: .shuffle) ?? false
+        repeatMode = try c.decodeIfPresent(String.self, forKey: .repeatMode) ?? "all"
+        atEnd = try c.decodeIfPresent(Bool.self, forKey: .atEnd) ?? false
+        total = decodedTotal
+        upNext = decodedIndices.compactMap { index in
+            decodedTracks.indices.contains(index) ? decodedTracks[index] : nil
+        }
+    }
+}
+
+struct DeletedPlaylistResult: Decodable, Sendable {
+    var id: String
+}
+
+struct FavoritesResult: Decodable, Sendable {
+    var favorites: [Track]
+}
+
+struct RecentResult: Decodable, Sendable {
+    var recent: [Track]
 }
 
 struct ImportRequest: Codable, Sendable {
@@ -169,6 +210,9 @@ struct LyricLine: Codable, Hashable, Sendable {
     var translation: String?
     /// Word-level timestamps from the provider. Empty for ordinary LRC.
     var words: [LyricWord] = []
+    var romanization: String? = nil
+    var isBg: Bool? = nil
+    var isDuet: Bool? = nil
 
     var timeSeconds: Double { Double(timeMs) / 1000.0 }
     var endSeconds: Double? { endMs.map { Double($0) / 1000.0 } }

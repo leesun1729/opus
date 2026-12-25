@@ -6,28 +6,40 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(AppSettings.self) private var settings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+#if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+#endif
     @AuraState private var showsResetConfirmation = false
+
+    private var isCompact: Bool {
+#if os(iOS)
+        horizontalSizeClass == .compact
+#else
+        false
+#endif
+    }
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 30) {
                 header
+                appearanceSection
                 playbackSection
                 lyricsSection
                 storageSection
                 aboutSection
             }
-            .frame(maxWidth: 860, alignment: .leading)
-            .padding(.horizontal, 40)
-            .padding(.top, 46)
-            .padding(.bottom, 140)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, isCompact ? 18 : 34)
+            .padding(.top, isCompact ? 18 : 34)
+            .padding(.bottom, isCompact ? 172 : 140)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .alert("恢复默认设置？", isPresented: $showsResetConfirmation) {
             Button("取消", role: .cancel) {}
             Button("恢复默认", role: .destructive) { restoreDefaults() }
         } message: {
-            Text("音量、窗口行为、歌词动画和翻译会恢复为初始值。歌单和本地缓存不受影响。")
+            Text("外观、音量、窗口行为、歌词动画和翻译会恢复为初始值。歌单和本地缓存不受影响。")
         }
         .onAppear { model.refreshCacheStats() }
     }
@@ -44,7 +56,7 @@ struct SettingsView: View {
                 Text("设置")
                     .font(.system(size: 38, weight: .heavy))
                     .foregroundStyle(Color.auraText)
-                Text("调整播放、歌词与本地存储。更改会立即生效并自动保存。")
+                Text("调整外观、播放、歌词与本地存储。更改会立即生效并自动保存。")
                     .font(.aura(13.5))
                     .foregroundStyle(Color.auraSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -55,7 +67,7 @@ struct SettingsView: View {
                 .foregroundStyle(Color.auraText.opacity(0.72))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
-                .auraGlassCapsule(tint: Color.white.opacity(0.035))
+                .auraGlassCapsule(tint: Color.auraSurface)
                 .padding(.top, 6)
                 .accessibilityLabel("设置自动保存")
         }
@@ -67,23 +79,69 @@ struct SettingsView: View {
             .foregroundStyle(Color.auraText)
     }
 
+    // MARK: - Appearance
+
+    private var appearanceSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("外观")
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    ForEach(AppearanceMode.allCases) { mode in
+                        AppearanceModeCard(mode: mode, selected: settings.appearanceMode == mode) {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                settings.appearanceMode = mode
+                            }
+                        }
+                    }
+                }
+                Text("默认跟随 macOS 系统外观自动切换；选择浅色或深色后会立即应用到整个窗口、弹窗与歌词配色。")
+                    .font(.aura(12))
+                    .foregroundStyle(Color.auraSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(18)
+            .auraGlass(cornerRadius: 22, tint: Color.auraCardGlassTint)
+            .auraHairline(cornerRadius: 22)
+        }
+    }
+
     // MARK: - Playback
 
     private var playbackSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             sectionTitle("播放与窗口")
             VStack(spacing: 0) {
+#if os(macOS)
                 SettingsToggleRow(
                     symbol: "rectangle.on.rectangle",
                     tint: .auraAccent,
                     title: "关闭窗口后继续播放",
-                    detail: "关闭最后一个窗口后，音乐仍在后台播放。点按程序坞中的 opus 图标可重新打开窗口。",
+                    detail: "关闭最后一个窗口后，音乐仍在后台播放。点按程序坞中的 Opus 图标可重新打开窗口。",
                     isOn: boolBinding(\.closeWindowKeepsPlaying)
                 )
                 SettingsRowDivider()
+                SettingsToggleRow(
+                    symbol: "viewfinder",
+                    tint: .auraPurple,
+                    title: "全屏沉浸模式",
+                    detail: "按 F 进入全屏播放页且鼠标无操作 3 秒后，自动隐藏按钮与光标；移动鼠标或退出全屏即刻恢复。",
+                    isOn: boolBinding(\.immersiveFullScreenEnabled)
+                )
+                SettingsRowDivider()
+#endif
+                SettingsToggleRow(
+                    symbol: "water.waves",
+                    tint: .auraBlue,
+                    title: "黑胶节拍水波纹",
+                    detail: "隐藏歌词进入黑胶页面时，随音频低频鼓点从中心向外扩散水波纹；关闭后仅保留柔和背景。",
+                    isOn: boolBinding(\.beatRipplesEnabled)
+                )
+#if os(macOS)
+                SettingsRowDivider()
                 SettingsVolumeRow(volume: volumeBinding)
+#endif
             }
-            .auraGlass(cornerRadius: 22, tint: Color.white.opacity(0.018))
+            .auraGlass(cornerRadius: 22, tint: Color.auraCardGlassTint)
             .auraHairline(cornerRadius: 22)
         }
     }
@@ -105,7 +163,7 @@ struct SettingsView: View {
                     symbol: "waveform",
                     tint: .auraPink,
                     title: "歌词动态效果",
-                    detail: "当前一句从左到右扫光并轻微放大，其他句子保持静止。关闭后歌词仍会随进度逐行高亮。",
+                    detail: "逐词/逐字跟随真实词时间扫光，长音带放大与辉光，非焦点行带柔和模糊。关闭后仅按进度静态高亮。",
                     isOn: boolBinding(\.lyricsMotionEnabled)
                 )
                 SettingsRowDivider()
@@ -117,11 +175,11 @@ struct SettingsView: View {
                     isOn: boolBinding(\.lyricsTranslationEnabled)
                 )
             }
-            .auraGlass(cornerRadius: 22, tint: Color.white.opacity(0.018))
+            .auraGlass(cornerRadius: 22, tint: Color.auraCardGlassTint)
             .auraHairline(cornerRadius: 22)
 
             if reduceMotion {
-                Label("已遵循系统「减弱动态效果」，扫光与缩放已停用；逐行高亮仍可使用。", systemImage: "accessibility")
+                Label("已遵循系统「减弱动态效果」，弹簧动画与缩放已停用；逐行高亮仍可使用。", systemImage: "accessibility")
                     .font(.aura(12))
                     .foregroundStyle(Color.auraSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -181,35 +239,71 @@ struct SettingsView: View {
 
                 SettingsRowDivider()
 
-                HStack(spacing: 10) {
-                    Button {
-                        model.clearCache("audio")
-                    } label: {
-                        Label("清理音频", systemImage: "waveform")
-                    }
-                    .buttonStyle(AccentPillButtonStyle(prominent: false))
-                    .disabled(audioBytes == 0 || model.isClearingCache)
-                    .opacity(audioBytes == 0 ? 0.42 : 1)
+                if isCompact {
+                    VStack(spacing: 10) {
+                        HStack(spacing: 10) {
+                            Button {
+                                model.clearCache("audio")
+                            } label: {
+                                Label("清理音频", systemImage: "waveform")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(AccentPillButtonStyle(prominent: false))
+                            .disabled(audioBytes == 0 || model.isClearingCache)
+                            .opacity(audioBytes == 0 ? 0.42 : 1)
 
-                    Button {
-                        model.clearCache("covers")
-                    } label: {
-                        Label("清理封面", systemImage: "photo.on.rectangle")
-                    }
-                    .buttonStyle(AccentPillButtonStyle(prominent: false))
-                    .disabled(coverBytes == 0 || model.isClearingCache)
-                    .opacity(coverBytes == 0 ? 0.42 : 1)
+                            Button {
+                                model.clearCache("covers")
+                            } label: {
+                                Label("清理封面", systemImage: "photo.on.rectangle")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(AccentPillButtonStyle(prominent: false))
+                            .disabled(coverBytes == 0 || model.isClearingCache)
+                            .opacity(coverBytes == 0 ? 0.42 : 1)
+                        }
 
-                    Spacer(minLength: 8)
-
-                    Button {
-                        model.clearCache("all")
-                    } label: {
-                        Label("清理全部缓存", systemImage: "trash")
+                        Button {
+                            model.clearCache("all")
+                        } label: {
+                            Label("清理全部缓存", systemImage: "trash")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(AccentPillButtonStyle(prominent: true))
+                        .disabled(total == 0 || model.isClearingCache)
+                        .opacity(model.isClearingCache ? 0.55 : 1)
                     }
-                    .buttonStyle(AccentPillButtonStyle(prominent: true))
-                    .disabled(total == 0 || model.isClearingCache)
-                    .opacity(model.isClearingCache ? 0.55 : 1)
+                } else {
+                    HStack(spacing: 10) {
+                        Button {
+                            model.clearCache("audio")
+                        } label: {
+                            Label("清理音频", systemImage: "waveform")
+                        }
+                        .buttonStyle(AccentPillButtonStyle(prominent: false))
+                        .disabled(audioBytes == 0 || model.isClearingCache)
+                        .opacity(audioBytes == 0 ? 0.42 : 1)
+
+                        Button {
+                            model.clearCache("covers")
+                        } label: {
+                            Label("清理封面", systemImage: "photo.on.rectangle")
+                        }
+                        .buttonStyle(AccentPillButtonStyle(prominent: false))
+                        .disabled(coverBytes == 0 || model.isClearingCache)
+                        .opacity(coverBytes == 0 ? 0.42 : 1)
+
+                        Spacer(minLength: 8)
+
+                        Button {
+                            model.clearCache("all")
+                        } label: {
+                            Label("清理全部缓存", systemImage: "trash")
+                        }
+                        .buttonStyle(AccentPillButtonStyle(prominent: true))
+                        .disabled(total == 0 || model.isClearingCache)
+                        .opacity(model.isClearingCache ? 0.55 : 1)
+                    }
                 }
 
                 if let dir = stats?.cacheDir, !dir.isEmpty {
@@ -227,7 +321,7 @@ struct SettingsView: View {
                 }
             }
             .padding(20)
-            .auraGlass(cornerRadius: 22, tint: Color.white.opacity(0.018))
+            .auraGlass(cornerRadius: 22, tint: Color.auraCardGlassTint)
             .auraHairline(cornerRadius: 22)
         }
     }
@@ -239,7 +333,7 @@ struct SettingsView: View {
             OpusLogo(size: 48)
                 .shadow(color: Color.auraAccent.opacity(0.35), radius: 14, y: 6)
             VStack(alignment: .leading, spacing: 3) {
-                Text("opus")
+                Text("Opus")
                     .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(Color.auraText)
                 Text("版本 \(appVersion) · SwiftUI + Rust / AuraCore")
@@ -253,7 +347,7 @@ struct SettingsView: View {
                 Label("恢复默认设置", systemImage: "arrow.counterclockwise")
             }
             .buttonStyle(AccentPillButtonStyle(prominent: false))
-            .help("恢复音量、窗口行为和歌词选项的默认值")
+            .help("恢复外观、音量、窗口行为和歌词选项的默认值")
         }
         .padding(.horizontal, 4)
         .padding(.top, 2)
@@ -315,6 +409,41 @@ private struct SettingsIconTile: View {
         }
         .frame(width: 34, height: 34)
         .accessibilityHidden(true)
+    }
+}
+
+private struct AppearanceModeCard: View {
+    let mode: AppearanceMode
+    let selected: Bool
+    let action: () -> Void
+
+    @AuraState private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 8) {
+                Image(systemName: mode.symbol)
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(selected ? Color.auraAccentSoft : Color.auraSecondary)
+                Text(mode.title)
+                    .font(.aura(13, .semibold))
+                    .foregroundStyle(selected ? Color.auraAccentSoft : Color.auraText)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(selected ? Color.auraAccent.opacity(0.14) : (hovering ? Color.primary.opacity(0.05) : Color.primary.opacity(0.025)))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(selected ? Color.auraAccent.opacity(0.55) : Color.auraStroke, lineWidth: selected ? 1.2 : 0.8)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -406,7 +535,7 @@ private struct CacheUsageBar: View {
             let coverWidth = total > 0 ? available * CGFloat(coverBytes) / CGFloat(total) : 0
             ZStack(alignment: .leading) {
                 Capsule(style: .continuous)
-                    .fill(Color.white.opacity(0.07))
+                    .fill(Color.primary.opacity(0.08))
                 HStack(spacing: gap) {
                     if audioWidth > 0 {
                         Capsule(style: .continuous)
@@ -455,13 +584,26 @@ private struct StorageLegend: View {
 
 // MARK: - Animated lyrics preview
 
-/// A self-contained illustrative loop that mirrors the player's line sweep.
-/// Its timings are authored for the preview; the real player only uses
-/// provider timestamps. Both follow the same motion, translation, and
-/// Reduce Motion switches.
+/// Self-contained looping preview rendered by the exact same AMLL engine and
+/// `WKWebView` bridge used in the Now Playing lyrics panel. The sample includes
+/// a 3-second held syllable to demonstrate AMLL's long-note emphasis and glow.
 private struct SettingsLyricsPreview: View {
+    @Environment(AppModel.self) private var model
     @Environment(AppSettings.self) private var settings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+#if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+#endif
+
+    private var isDark: Bool { colorScheme == .dark }
+    private var isCompact: Bool {
+#if os(iOS)
+        horizontalSizeClass == .compact
+#else
+        false
+#endif
+    }
 
     private static let loop: Double = 13.2
     private static let lines: [LyricLine] = [
@@ -476,6 +618,9 @@ private struct SettingsLyricsPreview: View {
             ("让", 0, 330), ("这一刻", 330, 650), ("再", 980, 270),
             ("慢", 1_250, 3_000), ("一些", 4_250, 570),
         ], translation: "Let this moment linger"),
+        previewLine(at: 11_000, [
+            ("把", 0, 360), ("此刻", 360, 520), ("留给", 880, 620), ("明天", 1_500, 600),
+        ], translation: "Keep this moment for tomorrow"),
     ]
 
     private static func previewLine(
@@ -499,193 +644,89 @@ private struct SettingsLyricsPreview: View {
     private var animates: Bool { settings.lyricsMotionEnabled && !reduceMotion }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 26) {
-            OpusLogo(size: 102, cornerRadius: 23)
-                .shadow(color: Color.auraAccent.opacity(0.45), radius: 26, y: 12)
-                .shadow(color: .black.opacity(0.35), radius: 12, y: 5)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 17) {
+        HStack(alignment: .center, spacing: isCompact ? 0 : 22) {
+            if !isCompact {
+                OpusLogo(size: 102, cornerRadius: 23)
+                    .shadow(color: Color.auraAccent.opacity(0.45), radius: 26, y: 12)
+                    .shadow(color: .black.opacity(0.35), radius: 12, y: 5)
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 10) {
-                    Text(animates ? "动态歌词预览" : "静态歌词预览")
+                    Text(animates ? "AMLL 动态歌词预览" : "静态歌词预览")
                         .font(.system(size: 10.5, weight: .bold))
                         .tracking(1.35)
-                        .foregroundStyle(Color.white.opacity(0.56))
+                        .foregroundStyle(isDark ? Color.white.opacity(0.62) : Color.black.opacity(0.58))
                     Spacer(minLength: 8)
                     HStack(spacing: 6) {
-                        Image(systemName: animates ? "waveform" : "pause.fill")
+                        Image(systemName: animates ? "sparkles" : "pause.fill")
                             .font(.system(size: 9.5, weight: .bold))
-                        Text(animates ? "扫光 · 逐行高亮" : "静止显示")
+                        Text(animates ? "逐词扫光 · 长音辉光" : "静态高亮")
                             .font(.aura(10.5, .semibold))
                     }
-                    .foregroundStyle(Color.white.opacity(0.78))
+                    .foregroundStyle(isDark ? Color.white.opacity(0.78) : Color.black.opacity(0.72))
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4.5)
-                    .background(Capsule(style: .continuous).fill(Color.white.opacity(0.08)))
-                    .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6))
+                    .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.07)))
+                    .overlay(Capsule(style: .continuous).strokeBorder(Color.auraStroke, lineWidth: 0.6))
                 }
-                lyricsClock
+                AMLLLyricsView(
+                    lines: Self.lines,
+                    loadID: "settings-preview",
+                    lyricsRevision: "static-preview-v1",
+                    fontSize: 19,
+                    alignPosition: 0.48,
+                    motionEnabled: animates,
+                    translationEnabled: settings.lyricsTranslationEnabled,
+                    isActive: !model.isNowPlayingPresented,
+                    previewLoopMs: animates ? Int(Self.loop * 1_000) : 0,
+                    staticTimeMs: animates ? nil : 6_900
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, 26)
-        .padding(.vertical, 20)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 18)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(previewBackdrop)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.07), lineWidth: 0.8)
+                .strokeBorder(Color.auraStroke, lineWidth: 0.8)
                 .allowsHitTesting(false)
         )
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("歌词效果预览：\(Self.lines.map(\.text).joined(separator: "；"))。\(animates ? "整行扫光与当前行放大已开启" : "静态显示")。")
+        .accessibilityLabel("歌词效果预览：\(Self.lines.map(\.text).joined(separator: "；"))。\(animates ? "AMLL 逐词动效已开启" : "静态显示")。")
     }
 
     private var previewBackdrop: some View {
         ZStack {
             LinearGradient(
-                colors: [
+                colors: isDark ? [
                     Color(red: 0.25, green: 0.075, blue: 0.13),
                     Color(red: 0.12, green: 0.075, blue: 0.20),
                     Color(red: 0.045, green: 0.04, blue: 0.075),
+                ] : [
+                    Color(red: 0.97, green: 0.88, blue: 0.91),
+                    Color(red: 0.93, green: 0.90, blue: 0.98),
+                    Color(red: 0.90, green: 0.91, blue: 0.97),
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
             RadialGradient(
-                colors: [Color.auraAccent.opacity(0.38), .clear],
+                colors: [Color.auraAccent.opacity(isDark ? 0.38 : 0.20), .clear],
                 center: UnitPoint(x: 0.12, y: 0.48),
                 startRadius: 4,
                 endRadius: 250
             )
             RadialGradient(
-                colors: [Color.auraPurple.opacity(0.22), .clear],
+                colors: [Color.auraPurple.opacity(isDark ? 0.22 : 0.14), .clear],
                 center: UnitPoint(x: 0.94, y: 0.92),
                 startRadius: 4,
                 endRadius: 260
             )
-        }
-    }
-
-    @ViewBuilder
-    private var lyricsClock: some View {
-        if animates {
-            // Only this subtree refreshes; artwork, heading, and backdrop stay
-            // put, and the renderer itself has no timers or subscriptions.
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
-                let elapsed = context.date.timeIntervalSinceReferenceDate
-                    .truncatingRemainder(dividingBy: Self.loop)
-                lineStack(elapsed: elapsed)
-            }
-        } else {
-            lineStack(elapsed: 1.35)
-        }
-    }
-
-    private func lineStack(elapsed: Double) -> some View {
-        let active: Int = elapsed >= 6.2 ? 2 : (elapsed >= 3.1 ? 1 : 0)
-        return VStack(alignment: .leading, spacing: 10) {
-            ForEach(Self.lines.indices, id: \.self) { index in
-                let line = Self.lines[index]
-                let isActive = index == active
-                SettingsPreviewLine(
-                    line: line,
-                    isCurrent: isActive,
-                    isPast: index < active,
-                    progress: isActive ? progress(for: line, at: elapsed) : 0,
-                    animates: animates,
-                    showsTranslation: settings.lyricsTranslationEnabled
-                )
-            }
-        }
-        .animation(animates ? .spring(response: 0.55, dampingFraction: 0.88) : nil, value: active)
-    }
-
-    /// Same estimated whole-line sweep the player uses for classic LRC.
-    private func progress(for line: LyricLine, at elapsed: Double) -> Double {
-        let start = line.timeSeconds
-        let nextStart = line.endMs.map { Double($0) / 1000.0 } ?? (start + 4.0)
-        let gap = max(0.4, nextStart - start)
-        let chars = Double(max(1, line.text.count))
-        let sung = min(gap, max(1.6, chars * 0.36 + 0.7))
-        let end = start + sung
-        guard end > start else { return elapsed >= start ? 1 : 0 }
-        return min(1, max(0, (elapsed - start) / (end - start)))
-    }
-}
-
-private struct SettingsPreviewLine: View {
-    let line: LyricLine
-    let isCurrent: Bool
-    let isPast: Bool
-    let progress: Double
-    let animates: Bool
-    let showsTranslation: Bool
-
-    private var baseOpacity: Double {
-        if isCurrent { return 0.42 }
-        return isPast ? 0.36 : 0.74
-    }
-
-    private var translationOpacity: Double {
-        if isCurrent { return 0.84 }
-        return isPast ? 0.32 : 0.62
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            mainText
-            if showsTranslation, let translation = line.translation, !translation.isEmpty {
-                Text(translation)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(translationOpacity))
-                    .lineLimit(1)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var mainText: some View {
-        ZStack(alignment: .leading) {
-            Text(line.text)
-                .font(.system(size: 19, weight: .bold))
-                .foregroundStyle(Color.white.opacity(baseOpacity))
-                .lineLimit(1)
-                .blur(radius: isCurrent ? 0 : 0.35)
-
-            if isCurrent {
-                if !animates || progress >= 0.999 {
-                    highlighted
-                } else if progress > 0.001 {
-                    highlighted.mask(fillMask)
-                }
-            }
-        }
-        .scaleEffect(isCurrent && animates ? 1.03 : 1.0, anchor: .leading)
-        .animation(animates ? .spring(response: 0.45, dampingFraction: 0.85) : nil, value: isCurrent)
-    }
-
-    private var highlighted: some View {
-        Text(line.text)
-            .font(.system(size: 19, weight: .bold))
-            .foregroundStyle(Color.white)
-            .lineLimit(1)
-            .shadow(color: Color.white.opacity(0.32), radius: 7)
-            .shadow(color: Color.black.opacity(0.30), radius: 5, y: 2)
-    }
-
-    private var fillMask: some View {
-        GeometryReader { geo in
-            LinearGradient(
-                stops: [
-                    .init(color: .white, location: 0),
-                    .init(color: .white, location: max(0, progress - 0.07)),
-                    .init(color: .clear, location: min(1, max(progress, 0.0001))),
-                ],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
-            .frame(width: geo.size.width, height: geo.size.height)
         }
     }
 }

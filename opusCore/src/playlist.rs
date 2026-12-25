@@ -56,19 +56,16 @@ pub fn import_playlist(core: &Core, req: &ImportRequest) -> Result<ImportRespons
         return Err(format!("没有导入到可用曲目{detail}"));
     }
 
+    let note = outcome.notice.clone();
     let playlist = Playlist {
         id: String::new(),
         name: outcome.name.unwrap_or_else(|| "导入歌单".into()),
         source: outcome.source,
         tracks: outcome.tracks,
         created_at: now_millis(),
+        note,
     };
-    let (state, id) = core.library_add_playlist(playlist)?;
-    let saved = state
-        .playlists
-        .into_iter()
-        .find(|p| p.id == id)
-        .ok_or("保存歌单失败")?;
+    let saved = core.library_add_playlist(playlist)?;
     Ok(ImportResponse {
         playlist: saved,
         missed: outcome.missed,
@@ -113,42 +110,57 @@ fn import_link(
 
     // 1) Plain numeric id → Bilibili favorites / folder.
     if input.chars().all(|c| c.is_ascii_digit()) && input.len() >= 6 {
-        let (title, tracks, _upper) = bili.favorites(&input)?;
+        let fav = bili.favorites(&input)?;
+        let notice = bilibili_fav_notice(&fav, &input);
         return Ok(Outcome {
-            name: Some(requested_name.unwrap_or(title)),
+            name: Some(requested_name.unwrap_or(fav.title)),
             source: "bilibili".into(),
-            tracks,
+            tracks: fav.tracks,
             missed: Vec::new(),
-            notice: None,
+            notice: Some(notice),
         });
     }
 
-    // 2) Bilibili favorites.
-    if lower.contains("favlist") || lower.contains("fid=") {
-        let fid = extract_fid(&input).ok_or("未能从链接中识别 B站收藏夹 ID（fid）")?;
-        let (title, tracks, _upper) = bili.favorites(&fid)?;
+    // 2) Bilibili favorites (favlist?fid=..., medialist/detail/ml..., /list/ml...).
+    if lower.contains("favlist") || lower.contains("fid=") || lower.contains("medialist/") || lower.contains("list/ml") {
+        let fid = extract_fid(&input).ok_or("未能从链接中识别 B站收藏夹 ID（fid / ml 编号）")?;
+        let fav = bili.favorites(&fid)?;
+        let notice = bilibili_fav_notice(&fav, &fid);
         return Ok(Outcome {
-            name: Some(requested_name.unwrap_or(title)),
+            name: Some(requested_name.unwrap_or(fav.title)),
             source: "bilibili".into(),
-            tracks,
+            tracks: fav.tracks,
             missed: Vec::new(),
-            notice: None,
+            notice: Some(notice),
         });
     }
 
     // 3) Bilibili video (one or multiple parts).
     if let Some(bvid) = extract_bvid(&input) {
         let (info, tracks) = bili.video_tracks(&bvid)?;
+        let notice = format!("B站视频《{}》共拆分为 {} 首分P", info.title, tracks.len());
         return Ok(Outcome {
             name: Some(requested_name.unwrap_or(info.title)),
             source: "bilibili".into(),
             tracks,
             missed: Vec::new(),
-            notice: None,
+            notice: Some(notice),
         });
     }
 
     Err("无法识别该链接。支持：网易云音乐 / QQ音乐 / 酷狗音乐（含 gcid 云歌单）歌单链接、B站视频与收藏夹链接、本地歌单文件".into())
+}
+
+fn bilibili_fav_notice(fav: &crate::adapters::bilibili::BilibiliFavorites, fid: &str) -> String {
+    let mut parts = vec![format!("B站收藏夹《{}》（fid {}）", fav.title, fid)];
+    if fav.total_media_count > 0 {
+        parts.push(format!("收藏夹页面显示 {} 个内容", fav.total_media_count));
+    }
+    parts.push(format!("导入 {} 首可播视频", fav.tracks.len()));
+    if fav.skipped_items > 0 {
+        parts.push(format!("已自动跳过 {} 个失效视频或非普通视频条目", fav.skipped_items));
+    }
+    parts.join("；")
 }
 
 // ───────────────────────────── External playlist mapping ─────────────────────────────
@@ -207,34 +219,62 @@ fn import_external_playlist(
     let playlist_cover = ext.cover_url.clone();
 
     let mut tracks: Vec<Track> = Vec::new();
+    let mut seen_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut duplicates = 0usize;
     let mut missed: Vec<String> = Vec::new();
     let mut pending: Vec<&ExternalSong> = Vec::new();
+    let mut seen_pending_queries: std::collections::HashSet<String> = std::collections::HashSet::new();
+
     for song in &songs {
         match direct_external_track(ext.platform, &playlist_cover, song) {
-            Some(track) => push_unique(&mut tracks, track),
-            None => pending.push(song),
+            Some(track) => {
+                if seen_keys.insert(track.key()) {
+                    tracks.push(track);
+                } else {
+                    duplicates += 1;
+                }
+            }
+            None => {
+                let qkey = format!("{}|{}", song.title.trim().to_lowercase(), song.artist.trim().to_lowercase());
+                if seen_pending_queries.insert(qkey) {
+                    pending.push(song);
+                }
+            }
         }
     }
     for song in pending {
         match fallback_match_song(core, ext.platform, song, bili) {
-            Some(track) => push_unique(&mut tracks, track),
+            Some(track) => {
+                if seen_keys.insert(track.key()) {
+                    tracks.push(track);
+                } else {
+                    duplicates += 1;
+                }
+            }
             None => missed.push(song_label(song)),
         }
     }
 
     let total = ext.total.max(songs.len());
-    let mut parts: Vec<String> = vec![format!(
-        "已从{}读取《{}》共 {} 首",
-        ext.platform_label, ext.name, total
-    )];
-    if ext.truncated {
-        parts.push(format!("本次导入前 {} 首", songs.len()));
+    let mut parts: Vec<String> = vec![format!("已从{}《{}》读取", ext.platform_label, ext.name)];
+    if total > 0 {
+        parts.push(format!("平台标注 {total} 首"));
     }
-    parts.push(format!("解析到 {} 首可播放曲目", tracks.len()));
+    parts.push(format!("实际导入 {} 首", tracks.len()));
+    if duplicates > 0 {
+        parts.push(format!("合并重复 {} 首", duplicates));
+    }
     if !missed.is_empty() {
-        parts.push(format!("{} 首未找到", missed.len()));
+        parts.push(format!("{} 首未匹配到音源", missed.len()));
     }
-    let notice = Some(parts.join("，"));
+    if let Some(detail) = &ext.detail_note {
+        if !detail.trim().is_empty() {
+            parts.push(detail.trim().to_string());
+        }
+    } else if ext.truncated && songs.len() < MAX_EXTERNAL_TRACKS_FOR_NOTE {
+        parts.push("部分条目未读取完整，可重新导入重试".into());
+    }
+    let notice = Some(parts.join("；"));
 
     let name = requested_name.or_else(|| {
         if ext.name.trim().is_empty() {
@@ -276,11 +316,7 @@ fn fallback_match_song(core: &Core, platform: &str, song: &ExternalSong, bili: &
     None
 }
 
-fn push_unique(tracks: &mut Vec<Track>, track: Track) {
-    if !tracks.iter().any(|t| t.key() == track.key()) {
-        tracks.push(track);
-    }
-}
+const MAX_EXTERNAL_TRACKS_FOR_NOTE: usize = crate::adapters::music_playlists::MAX_EXTERNAL_TRACKS;
 
 fn song_query(song: &ExternalSong) -> String {
     let title = song.title.trim();
@@ -397,31 +433,105 @@ fn import_text(
     source: &str,
     bili: &Bilibili,
 ) -> Result<Outcome, String> {
-    let mut tracks: Vec<Track> = Vec::new();
-    let mut missed: Vec<String> = Vec::new();
-    let mut last_notice: Option<String> = None;
-    let lines: Vec<String> = payload
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Mutex;
+
+    let all_lines: Vec<String> = payload
         .lines()
         .map(clean_text_line)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .take(200)
         .collect();
-    if lines.is_empty() {
+    if all_lines.is_empty() {
         return Err("没有可识别的歌曲行".into());
     }
-    for line in &lines {
-        match resolve_query(core, line, line, source, bili) {
-            Ok(Some(track)) => {
-                if !tracks.iter().any(|t| t.key() == track.key()) {
+    let total_lines = all_lines.len();
+    let limit = crate::model::MAX_IMPORT_TRACKS;
+    let lines: Vec<String> = all_lines.into_iter().take(limit).collect();
+    let truncated_lines = total_lines.saturating_sub(lines.len());
+
+    // NetEase search already enforces a >=450ms serial pacer inside LxMusic;
+    // other platforms tolerate a small bounded worker pool.
+    let worker_count = if source == "netease" { 1 } else { 4 };
+    let results: Mutex<Vec<Option<Result<Option<Track>, String>>>> =
+        Mutex::new(vec![None; lines.len()]);
+    let next_idx = AtomicUsize::new(0);
+    let abort = AtomicBool::new(false);
+    let consecutive_errs = AtomicUsize::new(0);
+    let last_error: Mutex<Option<String>> = Mutex::new(None);
+
+    std::thread::scope(|scope| {
+        for _ in 0..worker_count {
+            scope.spawn(|| {
+                loop {
+                    if abort.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let i = next_idx.fetch_add(1, Ordering::Relaxed);
+                    if i >= lines.len() {
+                        break;
+                    }
+                    let line = &lines[i];
+                    let res = resolve_query(core, line, line, source, bili);
+                    match &res {
+                        Err(e) => {
+                            let n = consecutive_errs.fetch_add(1, Ordering::Relaxed) + 1;
+                            *last_error.lock().unwrap() = Some(e.clone());
+                            if n >= 8 {
+                                abort.store(true, Ordering::Relaxed);
+                            }
+                        }
+                        Ok(_) => consecutive_errs.store(0, Ordering::Relaxed),
+                    }
+                    results.lock().unwrap()[i] = Some(res);
+                }
+            });
+        }
+    });
+
+    let mut tracks: Vec<Track> = Vec::new();
+    let mut seen_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut missed: Vec<String> = Vec::new();
+    let mut duplicates = 0usize;
+    let mut unattempted = 0usize;
+    let mut tried_failed = 0usize;
+
+    for (i, slot) in results.into_inner().unwrap().into_iter().enumerate() {
+        match slot {
+            Some(Ok(Some(track))) => {
+                if seen_keys.insert(track.key()) {
                     tracks.push(track);
+                } else {
+                    duplicates += 1;
                 }
             }
-            Ok(None) => missed.push(line.clone()),
-            Err(e) => {
-                last_notice = Some(e);
-                missed.push(line.clone());
+            Some(Ok(None)) => missed.push(lines[i].clone()),
+            Some(Err(_)) => {
+                tried_failed += 1;
+                missed.push(lines[i].clone());
+            }
+            None => unattempted += 1,
+        }
+    }
+
+    let mut parts: Vec<String> = vec![format!("文本共 {total_lines} 行，成功导入 {} 首", tracks.len())];
+    if duplicates > 0 {
+        parts.push(format!("{duplicates} 行重复曲目已合并"));
+    }
+    if !missed.is_empty() {
+        let mut m = format!("{} 行未匹配", missed.len());
+        if tried_failed > 0 {
+            if let Some(err) = last_error.lock().unwrap().as_ref() {
+                let short: String = err.chars().take(60).collect();
+                m.push_str(&format!("（其中 {tried_failed} 行请求出错：{short}）"));
             }
         }
+        parts.push(m);
+    }
+    if unattempted > 0 {
+        parts.push(format!("因连续请求受限或出错提前停止，{unattempted} 行未尝试（可稍后分批重试）"));
+    }
+    if truncated_lines > 0 {
+        parts.push(format!("超过单次文本上限 {limit} 行，超出的 {truncated_lines} 行未导入"));
     }
     let name = requested_name.unwrap_or_else(|| format!("{} · 导入歌单", source_label(source)));
     Ok(Outcome {
@@ -429,7 +539,7 @@ fn import_text(
         source: source.to_string(),
         tracks,
         missed,
-        notice: last_notice,
+        notice: Some(parts.join("；")),
     })
 }
 
@@ -459,6 +569,7 @@ fn import_file(
     let file_stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("导入歌单").to_string();
 
     let mut tracks: Vec<Track> = Vec::new();
+    let mut seen_track_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut missed: Vec<String> = Vec::new();
     let mut json_name: Option<String> = None;
     let mut json_source: Option<String> = None;
@@ -487,7 +598,7 @@ fn import_file(
             }
         };
         for t in track_values {
-            if !tracks.iter().any(|x| x.key() == t.key()) {
+            if seen_track_keys.insert(t.key()) {
                 tracks.push(t);
             }
         }
@@ -495,13 +606,14 @@ fn import_file(
         for q in query_values {
             match resolve_query(core, &q, &q, src, bili) {
                 Ok(Some(t)) => {
-                    if !tracks.iter().any(|x| x.key() == t.key()) {
+                    if seen_track_keys.insert(t.key()) {
                         tracks.push(t);
                     }
                 }
                 _ => missed.push(q),
             }
         }
+        let notice = missed_file_notice(missed.len(), tracks.len());
         let name = requested_name.or(json_name).unwrap_or(file_stem);
         let src = if json_source.is_some() { "json" } else { default_source }.to_string();
         return Ok(Outcome {
@@ -509,7 +621,7 @@ fn import_file(
             source: src,
             tracks,
             missed,
-            notice: None,
+            notice,
         });
     }
 
@@ -530,7 +642,7 @@ fn import_file(
             let target = line.to_string();
             match resolve_file_entry(core, &target, &base_dir, default_source, bili, cache, pending_title.as_deref()) {
                 Some(track) => {
-                    if !tracks.iter().any(|x| x.key() == track.key()) {
+                    if seen_track_keys.insert(track.key()) {
                         tracks.push(track);
                     }
                 }
@@ -538,13 +650,14 @@ fn import_file(
             }
             pending_title = None;
         }
+        let notice = missed_file_notice(missed.len(), tracks.len());
         let name = requested_name.unwrap_or(file_stem);
         return Ok(Outcome {
             name: Some(name),
             source: "m3u".into(),
             tracks,
             missed,
-            notice: None,
+            notice,
         });
     }
 
@@ -556,21 +669,30 @@ fn import_file(
         }
         match resolve_file_entry(core, line, &base_dir, default_source, bili, cache, None) {
             Some(track) => {
-                if !tracks.iter().any(|x| x.key() == track.key()) {
+                if seen_track_keys.insert(track.key()) {
                     tracks.push(track);
                 }
             }
             None => missed.push(line.to_string()),
         }
     }
+    let notice = missed_file_notice(missed.len(), tracks.len());
     let name = requested_name.unwrap_or(file_stem);
     Ok(Outcome {
         name: Some(name),
         source: default_source.to_string(),
         tracks,
         missed,
-        notice: None,
+        notice,
     })
+}
+
+fn missed_file_notice(missed_count: usize, imported: usize) -> Option<String> {
+    if missed_count == 0 {
+        None
+    } else {
+        Some(format!("文件内共导入 {imported} 首，另有 {missed_count} 行未匹配或路径/链接不可用（可展开下方未匹配列表查看）"))
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -770,6 +892,7 @@ pub fn curated_lx_playlist(core: &Core, queries: &[&str]) -> Option<Playlist> {
         source: "netease".into(),
         tracks: picked,
         created_at: now_millis(),
+        note: None,
     })
 }
 
@@ -882,7 +1005,10 @@ fn string_array(v: &serde_json::Value) -> Vec<String> {
 }
 
 pub fn extract_bvid(input: &str) -> Option<String> {
-    let re = regex::Regex::new(r"(?i)\b(BV[0-9A-Za-z]{10})\b").ok()?;
+    static RE: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    let re = RE
+        .get_or_init(|| regex::Regex::new(r"(?i)\b(BV[0-9A-Za-z]{10})\b").ok())
+        .as_ref()?;
     re.captures(input).map(|c| {
         let s = c.get(1).unwrap().as_str();
         format!("BV{}", &s[2..])
@@ -890,8 +1016,19 @@ pub fn extract_bvid(input: &str) -> Option<String> {
 }
 
 fn extract_fid(input: &str) -> Option<String> {
-    let re = regex::Regex::new(r"[?&]fid=(\d+)").ok()?;
-    re.captures(input).map(|c| c.get(1).unwrap().as_str().to_string())
+    static RE_FID: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    static RE_ML: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    let re_fid = RE_FID.get_or_init(|| regex::Regex::new(r"[?&]fid=(\d+)").ok());
+    if let Some(re) = re_fid {
+        if let Some(c) = re.captures(input) {
+            return Some(c.get(1).unwrap().as_str().to_string());
+        }
+    }
+    let re_ml = RE_ML.get_or_init(|| regex::Regex::new(r"(?i)(?:detail/ml|list/ml)(\d+)").ok());
+    re_ml
+        .as_ref()
+        .and_then(|re| re.captures(input))
+        .map(|c| c.get(1).unwrap().as_str().to_string())
 }
 
 fn expand_tilde(path: &str) -> String {
@@ -913,6 +1050,13 @@ fn percent_decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extracts_bilibili_fav_ids_from_common_links() {
+        assert_eq!(extract_fid("https://space.bilibili.com/1/favlist?fid=1305184197"), Some("1305184197".into()));
+        assert_eq!(extract_fid("https://www.bilibili.com/medialist/detail/ml1305423397"), Some("1305423397".into()));
+        assert_eq!(extract_fid("https://www.bilibili.com/list/ml12345678?spm_id_from=333"), Some("12345678".into()));
+    }
 
     #[test]
     fn relevance_rejects_unrelated_fallback() {

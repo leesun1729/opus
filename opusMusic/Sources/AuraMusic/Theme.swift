@@ -3,20 +3,53 @@ import SwiftUI
 extension Color {
     /// Apple Music–style vibrant red-pink accent.
     static let auraAccent = Color(red: 0.98, green: 0.20, blue: 0.36)
-    static let auraAccentSoft = Color(red: 1.0, green: 0.34, blue: 0.48)
+    static let auraAccentSoft = adaptiveRGBA(
+        light: (0.86, 0.14, 0.28, 1),
+        dark: (1.0, 0.34, 0.48, 1)
+    )
     static let auraPink = Color(red: 0.98, green: 0.26, blue: 0.56)
     static let auraPurple = Color(red: 0.47, green: 0.33, blue: 0.96)
     static let auraBlue = Color(red: 0.24, green: 0.52, blue: 1.0)
 
-    static let auraBgTop = Color(red: 0.085, green: 0.08, blue: 0.105)
-    static let auraBgBottom = Color(red: 0.035, green: 0.03, blue: 0.045)
+    static let auraBgTop = adaptiveRGBA(
+        light: (0.968, 0.958, 0.972, 1),
+        dark: (0.085, 0.08, 0.105, 1)
+    )
+    static let auraBgBottom = adaptiveRGBA(
+        light: (0.915, 0.905, 0.932, 1),
+        dark: (0.035, 0.03, 0.045, 1)
+    )
 
-    static let auraText = Color.white.opacity(0.96)
-    static let auraSecondary = Color.white.opacity(0.56)
-    static let auraTertiary = Color.white.opacity(0.34)
-    static let auraHover = Color.white.opacity(0.065)
-    static let auraSelection = Color.white.opacity(0.11)
-    static let auraSeparator = Color.white.opacity(0.075)
+    static let auraText = adaptiveRGBA(
+        light: (0.10, 0.09, 0.13, 0.92),
+        dark: (1, 1, 1, 0.96)
+    )
+    static let auraSecondary = adaptiveWhite(lightWhite: 0, lightAlpha: 0.60, darkWhite: 1, darkAlpha: 0.58)
+    static let auraTertiary = adaptiveWhite(lightWhite: 0, lightAlpha: 0.42, darkWhite: 1, darkAlpha: 0.38)
+    static let auraHover = adaptiveWhite(lightWhite: 0, lightAlpha: 0.05, darkWhite: 1, darkAlpha: 0.065)
+    static let auraSelection = adaptiveWhite(lightWhite: 0, lightAlpha: 0.075, darkWhite: 1, darkAlpha: 0.11)
+    static let auraSeparator = adaptiveWhite(lightWhite: 0, lightAlpha: 0.08, darkWhite: 1, darkAlpha: 0.075)
+    static let auraStroke = adaptiveWhite(lightWhite: 0, lightAlpha: 0.08, darkWhite: 1, darkAlpha: 0.08)
+    static let auraSurface = adaptiveWhite(lightWhite: 1, lightAlpha: 0.62, darkWhite: 1, darkAlpha: 0.05)
+    static let auraGlassTint = adaptiveWhite(lightWhite: 1, lightAlpha: 0.55, darkWhite: 0, darkAlpha: 0.16)
+    static let auraCardGlassTint = adaptiveWhite(lightWhite: 1, lightAlpha: 0.55, darkWhite: 1, darkAlpha: 0.018)
+    static let auraInputBg = adaptiveWhite(lightWhite: 1, lightAlpha: 0.88, darkWhite: 0, darkAlpha: 0.28)
+    static let auraWarningText = adaptiveRGBA(
+        light: (0.72, 0.40, 0.04, 1),
+        dark: (1.0, 0.82, 0.45, 1)
+    )
+    static let auraErrorText = adaptiveRGBA(
+        light: (0.78, 0.12, 0.18, 1),
+        dark: (1.0, 0.55, 0.55, 1)
+    )
+    static let auraErrorBannerText = adaptiveRGBA(
+        light: (0.72, 0.12, 0.16, 1),
+        dark: (1.0, 0.78, 0.78, 1)
+    )
+    static let auraPopoverBg = adaptiveRGBA(
+        light: (0.985, 0.98, 0.99, 1),
+        dark: (0.10, 0.09, 0.13, 1)
+    )
 }
 
 extension LinearGradient {
@@ -47,6 +80,7 @@ extension Font {
 
 /// Deep dark gradient with soft red/indigo glow, used behind every screen.
 struct AmbientBackground: View {
+    @Environment(\.colorScheme) private var colorScheme
     var accent: Color? = nil
     var intensity: Double = 1.0
 
@@ -58,13 +92,13 @@ struct AmbientBackground: View {
                 endPoint: .bottomTrailing
             )
             RadialGradient(
-                colors: [(accent ?? .auraAccent).opacity(0.20 * intensity), .clear],
+                colors: [(accent ?? .auraAccent).opacity((colorScheme == .dark ? 0.20 : 0.14) * intensity), .clear],
                 center: .topTrailing,
                 startRadius: 10,
                 endRadius: 760
             )
             RadialGradient(
-                colors: [Color.auraPurple.opacity(0.15 * intensity), .clear],
+                colors: [Color.auraPurple.opacity((colorScheme == .dark ? 0.15 : 0.09) * intensity), .clear],
                 center: .bottomLeading,
                 startRadius: 10,
                 endRadius: 700
@@ -77,41 +111,57 @@ struct AmbientBackground: View {
 /// A vivid, full-bleed blurred artwork backdrop in the style of Apple Music's
 /// Now Playing screen.
 struct ArtworkBackdrop: View {
-    let image: NSImage?
+    @Environment(\.colorScheme) private var colorScheme
+    let image: PlatformImage?
+
+    private var isDark: Bool { colorScheme == .dark }
 
     var body: some View {
         ZStack {
-            Color(red: 0.045, green: 0.04, blue: 0.06)
+            (isDark ? Color(red: 0.045, green: 0.04, blue: 0.06) : Color(red: 0.95, green: 0.935, blue: 0.96))
             if let image {
-                // Use `Color.clear.overlay` so the oversized `scaledToFill` image
-                // never participates in layout. Previously the image expanded the
-                // root ZStack past the window width, which pushed the top-trailing
-                // queue panel partly off-screen whenever Now Playing was visible.
                 Color.clear
                     .overlay {
-                        Image(nsImage: image)
+                        // Image is already pre-blurred in ArtworkStore so the GPU
+                        // only performs a single bilinear texture sample per pixel.
+                        Image(platformImage: image)
                             .resizable()
                             .scaledToFill()
-                            .scaleEffect(1.5)
-                            .blur(radius: 72, opaque: true)
-                            .saturation(1.4)
-                            .brightness(-0.04)
-                            .opacity(0.92)
+                            .scaleEffect(1.12)
+                            .saturation(isDark ? 1.4 : 1.2)
+                            .brightness(isDark ? -0.04 : 0.06)
+                            .opacity(isDark ? 0.92 : 0.55)
                     }
                     .clipped()
-                LinearGradient(
-                    stops: [
-                        .init(color: Color.black.opacity(0.30), location: 0.0),
-                        .init(color: Color.black.opacity(0.06), location: 0.32),
-                        .init(color: Color.black.opacity(0.16), location: 0.62),
-                        .init(color: Color.black.opacity(0.62), location: 1.0),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
+                if isDark {
+                    LinearGradient(
+                        stops: [
+                            .init(color: Color.black.opacity(0.30), location: 0.0),
+                            .init(color: Color.black.opacity(0.06), location: 0.32),
+                            .init(color: Color.black.opacity(0.16), location: 0.62),
+                            .init(color: Color.black.opacity(0.62), location: 1.0),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                } else {
+                    // Pastel white veil lets dark lyrics and controls stay legible over artwork tint.
+                    LinearGradient(
+                        stops: [
+                            .init(color: Color.white.opacity(0.74), location: 0.0),
+                            .init(color: Color.white.opacity(0.80), location: 0.35),
+                            .init(color: Color.white.opacity(0.84), location: 0.70),
+                            .init(color: Color.white.opacity(0.90), location: 1.0),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
             } else {
                 LinearGradient(
-                    colors: [Color(red: 0.26, green: 0.12, blue: 0.22), Color(red: 0.07, green: 0.05, blue: 0.10)],
+                    colors: isDark
+                        ? [Color(red: 0.26, green: 0.12, blue: 0.22), Color(red: 0.07, green: 0.05, blue: 0.10)]
+                        : [Color(red: 0.96, green: 0.90, blue: 0.93), Color(red: 0.92, green: 0.91, blue: 0.97)],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
@@ -156,7 +206,7 @@ extension View {
     func auraHairline(cornerRadius: CGFloat) -> some View {
         overlay(
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.6)
+                .strokeBorder(Color.auraStroke, lineWidth: 0.6)
                 .allowsHitTesting(false)
         )
     }
@@ -167,34 +217,39 @@ extension View {
 /// Pill button used for primary actions (Play, Import…) with our own paint.
 struct AccentPillButtonStyle: ButtonStyle {
     var prominent: Bool = true
+    var onDarkSurface: Bool = false
 
     func makeBody(configuration: Configuration) -> some View {
-        AccentPillBody(configuration: configuration, prominent: prominent)
+        AccentPillBody(configuration: configuration, prominent: prominent, onDarkSurface: onDarkSurface)
     }
 
     private struct AccentPillBody: View {
         let configuration: ButtonStyleConfiguration
         let prominent: Bool
+        var onDarkSurface: Bool = false
         @AuraState private var hovering = false
 
         var body: some View {
             configuration.label
                 .font(.aura(14, .semibold))
-                .foregroundStyle(prominent ? Color.white : Color.auraText)
+                .foregroundStyle(prominent || onDarkSurface ? Color.white : Color.auraText)
                 .padding(.horizontal, 20)
                 .padding(.vertical, 10)
                 .background {
                     if prominent {
                         Capsule(style: .continuous)
                             .fill(LinearGradient.auraAccentGradient)
+                    } else if onDarkSurface {
+                        Capsule(style: .continuous)
+                            .fill(Color.white.opacity(hovering ? 0.24 : 0.16))
                     } else {
                         Capsule(style: .continuous)
-                            .fill(Color.white.opacity(hovering ? 0.16 : 0.10))
+                            .fill(Color.primary.opacity(hovering ? 0.12 : 0.065))
                     }
                 }
                 .overlay(
                     Capsule(style: .continuous)
-                        .strokeBorder(Color.white.opacity(prominent ? 0.20 : 0.10), lineWidth: 0.6)
+                        .strokeBorder(prominent || onDarkSurface ? Color.white.opacity(0.24) : Color.auraStroke, lineWidth: 0.6)
                 )
                 .shadow(color: prominent ? Color.auraAccent.opacity(0.35) : .clear, radius: 14, y: 6)
                 .scaleEffect(configuration.isPressed ? 0.96 : (hovering ? 1.03 : 1.0))
@@ -228,7 +283,7 @@ struct HoverCircleButtonStyle: ButtonStyle {
                 .frame(width: size, height: size)
                 .background(
                     Circle()
-                        .fill(Color.white.opacity(configuration.isPressed ? 0.18 : (hovering ? 0.10 : 0)))
+                        .fill(Color.primary.opacity(configuration.isPressed ? 0.14 : (hovering ? 0.08 : 0)))
                 )
                 .scaleEffect(configuration.isPressed ? 0.9 : 1)
                 .animation(.easeOut(duration: 0.14), value: hovering)

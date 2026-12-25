@@ -1,0 +1,57 @@
+name: opusIOS
+options:
+  bundleIdPrefix: com.leesun
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    MARKETING_VERSION: "0.5.0"
+    CURRENT_PROJECT_VERSION: "3"
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+
+targets:
+  opusIOS:
+    type: application
+    platform: iOS
+    deploymentTarget: "26.0"
+    info:
+      path: Info.plist
+    sources:
+      - path: ../opusMusic/Sources/AuraMusic
+        excludes:
+          - DebugHarness.swift
+      - path: Assets.xcassets
+      - path: ../opusMusic/Resources/OpusIcon.png
+        buildPhase: resources
+      - path: ../opusMusic/Resources/amll
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - framework: Frameworks/CAuraCore.xcframework
+        embed: false
+      - sdk: AVFoundation.framework
+      - sdk: AVKit.framework
+      - sdk: MediaPlayer.framework
+      - sdk: WebKit.framework
+      - sdk: CoreImage.framework
+      - sdk: Security.framework
+      - sdk: SystemConfiguration.framework
+      - sdk: libiconv.tbd
+      - sdk: libz.tbd
+      - sdk: libresolv.tbd
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.leesun.opus.ios
+        PRODUCT_NAME: Opus
+        INFOPLIST_FILE: Info.plist
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-framework"
+          - "Security"
+          - "-framework"
+          - "SystemConfiguration"
+          - "-liconv"
+          - "-lz"
+          - "-lresolv"

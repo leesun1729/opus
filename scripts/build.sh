@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build opus: Rust core → static library → SwiftUI executable → opus.app bundle.
+# Build Opus: Rust core → static library → SwiftUI executable → Opus.app bundle.
 #
 # Usage: scripts/build.sh [release|debug]
 set -euo pipefail
@@ -23,17 +23,25 @@ cd "$ROOT/opusMusic"
 swift build -c "$SWIFT_CONFIG"
 BIN_DIR="$(swift build -c "$SWIFT_CONFIG" --show-bin-path)"
 
-APP="$ROOT/dist/opus.app"
+APP="$ROOT/dist/Opus.app"
 echo "▸ Assembling bundle at ${APP}…"
-rm -rf "$APP" "$ROOT/dist/opusMusic.app"
+rm -rf "$APP" "$ROOT/dist/opus.app" "$ROOT/dist/opusMusic.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN_DIR/AuraMusic" "$APP/Contents/MacOS/opus"
+cp "$BIN_DIR/AuraMusic" "$APP/Contents/MacOS/Opus"
 cp "$ROOT/opusMusic/Resources/Info.plist" "$APP/Contents/Info.plist"
 cp "$ROOT/opusMusic/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
-cp "$ROOT/opusMusic/Resources/AppleMusicIcon.png" "$APP/Contents/Resources/AppleMusicIcon.png"
-cp "$ROOT/opusMusic/Resources/AppleMusicIcon.svg" "$APP/Contents/Resources/AppleMusicIcon.svg"
+cp "$ROOT/opusMusic/Resources/OpusIcon.png" "$APP/Contents/Resources/OpusIcon.png"
+if [ -f "$ROOT/opusMusic/LyricsWeb/package.json" ] && [ -d "$ROOT/opusMusic/LyricsWeb/node_modules" ] && command -v node >/dev/null 2>&1; then
+  echo "▸ Building AMLL lyrics web bundle…"
+  (cd "$ROOT/opusMusic/LyricsWeb" && node build.mjs)
+fi
+if [ ! -f "$ROOT/opusMusic/Resources/amll/index.html" ]; then
+  echo "error: missing prebuilt AMLL resources at opusMusic/Resources/amll" >&2
+  exit 1
+fi
+cp -R "$ROOT/opusMusic/Resources/amll" "$APP/Contents/Resources/amll"
 # `aura-cli` stays in opusCore/target for debugging and is intentionally not
-# bundled into opus.app, keeping the distributable app small.
+# bundled into Opus.app, keeping the distributable app small.
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 # Ad-hoc signature so the bundle launches cleanly on the local machine.

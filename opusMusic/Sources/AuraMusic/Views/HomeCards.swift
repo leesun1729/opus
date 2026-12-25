@@ -2,7 +2,18 @@ import SwiftUI
 
 struct FeaturedHero: View {
     @Environment(AppModel.self) private var model
+#if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+#endif
     let playlist: Playlist
+
+    private var isCompact: Bool {
+#if os(iOS)
+        horizontalSizeClass == .compact
+#else
+        false
+#endif
+    }
 
     var body: some View {
         ZStack {
@@ -16,24 +27,26 @@ struct FeaturedHero: View {
                         endPoint: .bottomTrailing
                     )
                 )
-            HStack(spacing: 28) {
-                PlaylistArtwork(playlist: playlist, size: 216, cornerRadius: 20)
-                VStack(alignment: .leading, spacing: 9) {
-                    Text("精选歌单")
-                        .font(.system(size: 11.5, weight: .bold))
-                        .tracking(1.4)
-                        .foregroundStyle(Color.white.opacity(0.72))
-                    Text(playlist.name)
-                        .font(.system(size: 38, weight: .heavy))
-                        .foregroundStyle(Color.white)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.65)
-                    Text("\(playlist.tracks.count) 首歌曲 · \(Fmt.totalDuration(playlist.totalDurationMs))")
-                        .font(.aura(13.5, .medium))
-                        .foregroundStyle(Color.white.opacity(0.74))
-                    Text(featuredSourceText(playlist))
-                        .font(.aura(12.5))
-                        .foregroundStyle(Color.white.opacity(0.58))
+            if isCompact {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(spacing: 16) {
+                        PlaylistArtwork(playlist: playlist, size: 112, cornerRadius: 16)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("精选歌单")
+                                .font(.system(size: 11, weight: .bold))
+                                .tracking(1.4)
+                                .foregroundStyle(Color.white.opacity(0.72))
+                            Text(playlist.name)
+                                .font(.system(size: 24, weight: .heavy))
+                                .foregroundStyle(Color.white)
+                                .lineLimit(2)
+                                .minimumScaleFactor(0.72)
+                            Text("\(playlist.tracks.count) 首歌曲 · \(Fmt.totalDuration(playlist.totalDurationMs))")
+                                .font(.aura(12.5, .medium))
+                                .foregroundStyle(Color.white.opacity(0.76))
+                        }
+                        Spacer(minLength: 0)
+                    }
                     HStack(spacing: 10) {
                         Button {
                             model.playPlaylist(playlist)
@@ -46,15 +59,51 @@ struct FeaturedHero: View {
                         } label: {
                             Label("随机播放", systemImage: "shuffle")
                         }
-                        .buttonStyle(AccentPillButtonStyle(prominent: false))
+                        .buttonStyle(AccentPillButtonStyle(prominent: false, onDarkSurface: true))
                     }
-                    .padding(.top, 8)
                 }
-                Spacer(minLength: 0)
+                .padding(20)
+            } else {
+                HStack(spacing: 28) {
+                    PlaylistArtwork(playlist: playlist, size: 216, cornerRadius: 20)
+                    VStack(alignment: .leading, spacing: 9) {
+                        Text("精选歌单")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .tracking(1.4)
+                            .foregroundStyle(Color.white.opacity(0.72))
+                        Text(playlist.name)
+                            .font(.system(size: 38, weight: .heavy))
+                            .foregroundStyle(Color.white)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.65)
+                        Text("\(playlist.tracks.count) 首歌曲 · \(Fmt.totalDuration(playlist.totalDurationMs))")
+                            .font(.aura(13.5, .medium))
+                            .foregroundStyle(Color.white.opacity(0.74))
+                        Text(featuredSourceText(playlist))
+                            .font(.aura(12.5))
+                            .foregroundStyle(Color.white.opacity(0.58))
+                        HStack(spacing: 10) {
+                            Button {
+                                model.playPlaylist(playlist)
+                            } label: {
+                                Label("播放", systemImage: "play.fill")
+                            }
+                            .buttonStyle(AccentPillButtonStyle(prominent: true))
+                            Button {
+                                model.playPlaylist(playlist, shuffled: true)
+                            } label: {
+                                Label("随机播放", systemImage: "shuffle")
+                            }
+                            .buttonStyle(AccentPillButtonStyle(prominent: false, onDarkSurface: true))
+                        }
+                        .padding(.top, 8)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(28)
             }
-            .padding(28)
         }
-        .frame(height: 272)
+        .frame(minHeight: isCompact ? 196 : 272)
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 28, style: .continuous)
@@ -162,7 +211,7 @@ struct PlaylistCard: View {
             ZStack(alignment: .bottomTrailing) {
                 PlaylistArtwork(playlist: playlist, size: 176, cornerRadius: 16)
                 Button {
-                    if model.isCurrentInQueue {
+                    if model.isPlayingPlaylist(playlist) {
                         model.togglePlayPause()
                     } else {
                         model.playPlaylist(playlist)

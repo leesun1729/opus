@@ -10,9 +10,10 @@ struct PlaylistView: View {
                 eyebrow: eyebrow(for: playlist),
                 title: playlist.name,
                 meta: "\(playlist.tracks.count) 首歌曲 · \(Fmt.totalDuration(playlist.totalDurationMs))",
-                note: nil,
+                note: playlist.note,
                 tracks: playlist.tracks,
                 playlistId: playlist.id,
+                importMissed: model.importMissed[playlist.id] ?? [],
                 isEditable: true,
                 onPlay: { model.playPlaylist(playlist) },
                 onShuffle: { model.playPlaylist(playlist, shuffled: true) },
@@ -51,7 +52,7 @@ struct FavoritesView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let tracks = model.library.favorites
+        let tracks = model.favorites
         let total = tracks.reduce(0) { $0 + max(0, $1.durationMs) }
         CollectionDetailView(
             eyebrow: "我的音乐",
@@ -72,7 +73,7 @@ struct RecentView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let tracks = model.library.recent
+        let tracks = model.recent
         let total = tracks.reduce(0) { $0 + max(0, $1.durationMs) }
         CollectionDetailView(
             eyebrow: "我的音乐",

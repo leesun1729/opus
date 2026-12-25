@@ -1,5 +1,8 @@
 use serde::{Deserialize, Serialize};
 
+/// Maximum number of tracks imported from one external link or text list.
+pub const MAX_IMPORT_TRACKS: usize = 2000;
+
 /// A playable item. `source` is one of `bilibili`, `netease`, `qq`, `kugou`,
 /// `kuwo`, `migu` or `local`.
 /// `id` is the platform-native id (BV id / optional `BV:cid`, NetEase song id,
@@ -105,6 +108,15 @@ pub struct LyricLine {
     /// an invented split for timing supplied by the recording.
     #[serde(default)]
     pub words: Vec<LyricWord>,
+    /// Romanization / phonetic transcription line, if supplied by the source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub romanization: Option<String>,
+    /// True for background vocal lines (`x-bg` or bracketed YRC convention).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_bg: Option<bool>,
+    /// True for duet lines aligned to the opposite side (from TTML `ttm:agent`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_duet: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -146,6 +158,9 @@ pub struct Playlist {
     pub tracks: Vec<Track>,
     #[serde(default)]
     pub created_at: i64,
+    /// Optional import summary (source count, dedup/missed breakdown) shown in UI.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -163,6 +178,9 @@ pub struct QueueView {
     pub tracks: Vec<Track>,
     pub current: Option<Track>,
     pub current_index: Option<usize>,
+    /// Derived on the Swift side from `tracks` + `up_next_indices` to avoid
+    /// sending the same track list twice over FFI.
+    #[serde(default, skip_serializing)]
     pub up_next: Vec<Track>,
     /// Track indices (into `tracks`) parallel to `up_next`.
     pub up_next_indices: Vec<usize>,

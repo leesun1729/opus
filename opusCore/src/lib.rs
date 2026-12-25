@@ -20,6 +20,8 @@ pub mod metadata;
 pub mod model;
 pub mod playlist;
 pub mod queue;
+pub mod qrc;
+pub mod ttml;
 pub mod waveform;
 
 use std::ffi::{CStr, CString};
@@ -652,7 +654,9 @@ impl Core {
     /// Look up synced lyrics for a track (QQ Music → NetEase fallback), with a
     /// permanent on-disk cache for successful matches.
     pub fn fetch_lyrics(&self, input: &Track) -> Result<LyricsResult, String> {
-        let key = input.key();
+        // Versioned cache key so upgrades to the lyric sources/parser do not get
+        // masked by older line-only cached files.
+        let key = format!("lyrics_v2:{}", input.key());
         if let Some(cached) = self.inner.cache.load_lyrics(&key) {
             return Ok(cached);
         }
@@ -763,39 +767,40 @@ impl Core {
         self.inner.library.state()
     }
 
-    pub fn library_create_playlist(&self, name: &str) -> Result<LibraryState, String> {
+    pub fn library_create_playlist(&self, name: &str) -> Result<Playlist, String> {
         self.inner.library.create_playlist(name)
     }
 
-    pub fn library_delete_playlist(&self, id: &str) -> Result<LibraryState, String> {
-        self.inner.library.delete_playlist(id)
+    pub fn library_delete_playlist(&self, id: &str) -> Result<String, String> {
+        self.inner.library.delete_playlist(id)?;
+        Ok(id.to_string())
     }
 
-    pub fn library_rename_playlist(&self, id: &str, name: &str) -> Result<LibraryState, String> {
+    pub fn library_rename_playlist(&self, id: &str, name: &str) -> Result<Playlist, String> {
         self.inner.library.rename_playlist(id, name)
     }
 
-    pub fn library_add_tracks(&self, playlist_id: &str, tracks: Vec<Track>) -> Result<LibraryState, String> {
+    pub fn library_add_tracks(&self, playlist_id: &str, tracks: Vec<Track>) -> Result<Playlist, String> {
         self.inner.library.add_tracks(playlist_id, tracks)
     }
 
-    pub fn library_remove_track(&self, playlist_id: &str, track_key: &str) -> Result<LibraryState, String> {
+    pub fn library_remove_track(&self, playlist_id: &str, track_key: &str) -> Result<Playlist, String> {
         self.inner.library.remove_track(playlist_id, track_key)
     }
 
-    pub fn library_move_track(&self, playlist_id: &str, from: usize, to: usize) -> Result<LibraryState, String> {
+    pub fn library_move_track(&self, playlist_id: &str, from: usize, to: usize) -> Result<Playlist, String> {
         self.inner.library.move_track(playlist_id, from, to)
     }
 
-    pub fn library_toggle_favorite(&self, track: Track) -> LibraryState {
+    pub fn library_toggle_favorite(&self, track: Track) -> Vec<Track> {
         self.inner.library.toggle_favorite(track)
     }
 
-    pub fn library_record_play(&self, track: Track) -> LibraryState {
+    pub fn library_record_play(&self, track: Track) -> Vec<Track> {
         self.inner.library.record_play(track)
     }
 
-    pub(crate) fn library_add_playlist(&self, playlist: Playlist) -> Result<(LibraryState, String), String> {
+    pub(crate) fn library_add_playlist(&self, playlist: Playlist) -> Result<Playlist, String> {
         self.inner.library.add_playlist(playlist)
     }
 
@@ -861,6 +866,7 @@ impl Core {
                     source: "bilibili".into(),
                     tracks: picked,
                     created_at: now_millis(),
+                    note: None,
                 });
             }
         }
@@ -888,7 +894,7 @@ impl Core {
         let seeds_ok = (!need_bili || has_bili_seed) && (!need_lx || has_lx_seed);
         if !guard.playlists.is_empty() && seeds_ok {
             guard.bootstrapped = true;
-            self.inner.library.save_locked(&guard);
+            self.inner.library.request_save();
         }
         guard.to_state()
     }
@@ -1242,7 +1248,7 @@ pub extern "C" fn aura_library_create_playlist(core: *mut AuraCore, name: *const
 pub extern "C" fn aura_library_delete_playlist(core: *mut AuraCore, id: *const c_char) -> *mut c_char {
     with_core(core, |c| {
         let id = arg(id)?;
-        c.library_delete_playlist(&id)
+        c.library_delete_playlist(&id).map(|id| serde_json::json!({ "id": id }))
     })
 }
 
@@ -1285,7 +1291,8 @@ pub extern "C" fn aura_library_move_track(core: *mut AuraCore, playlist_id: *con
 pub extern "C" fn aura_library_toggle_favorite(core: *mut AuraCore, track_json: *const c_char) -> *mut c_char {
     with_core(core, |c| {
         let track: Track = parse_json(track_json, "track")?;
-        Ok(c.library_toggle_favorite(track))
+        let favorites = c.library_toggle_favorite(track);
+        Ok(serde_json::json!({ "favorites": favorites }))
     })
 }
 
@@ -1293,7 +1300,8 @@ pub extern "C" fn aura_library_toggle_favorite(core: *mut AuraCore, track_json: 
 pub extern "C" fn aura_library_record_play(core: *mut AuraCore, track_json: *const c_char) -> *mut c_char {
     with_core(core, |c| {
         let track: Track = parse_json(track_json, "track")?;
-        Ok(c.library_record_play(track))
+        let recent = c.library_record_play(track);
+        Ok(serde_json::json!({ "recent": recent }))
     })
 }
 

@@ -2,6 +2,17 @@ import SwiftUI
 
 struct CollectionDetailView<HeaderArt: View>: View {
     @Environment(AppModel.self) private var model
+#if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+#endif
+
+    private var isCompact: Bool {
+#if os(iOS)
+        horizontalSizeClass == .compact
+#else
+        false
+#endif
+    }
 
     let eyebrow: String
     let title: String
@@ -9,6 +20,7 @@ struct CollectionDetailView<HeaderArt: View>: View {
     let note: String?
     let tracks: [Track]
     let playlistId: String?
+    let importMissed: [String]
     let isEditable: Bool
     let emptyTitle: String
     let emptyMessage: String
@@ -21,6 +33,7 @@ struct CollectionDetailView<HeaderArt: View>: View {
     @AuraState private var isRenamePresented = false
     @AuraState private var renameText = ""
     @AuraState private var isDeletePresented = false
+    @AuraState private var isMissedExpanded = false
 
     init(
         eyebrow: String,
@@ -29,6 +42,7 @@ struct CollectionDetailView<HeaderArt: View>: View {
         note: String? = nil,
         tracks: [Track],
         playlistId: String? = nil,
+        importMissed: [String] = [],
         isEditable: Bool = false,
         emptyTitle: String = "这里还没有歌曲",
         emptyMessage: String = "在搜索结果中右键歌曲，选择「添加到歌单」即可添加。",
@@ -44,6 +58,7 @@ struct CollectionDetailView<HeaderArt: View>: View {
         self.note = note
         self.tracks = tracks
         self.playlistId = playlistId
+        self.importMissed = importMissed
         self.isEditable = isEditable
         self.emptyTitle = emptyTitle
         self.emptyMessage = emptyMessage
@@ -63,6 +78,27 @@ struct CollectionDetailView<HeaderArt: View>: View {
             VStack(alignment: .leading, spacing: 22) {
                 heroHeader
                 actionBar
+                if !importMissed.isEmpty {
+                    DisclosureGroup(isExpanded: $isMissedExpanded) {
+                        if isMissedExpanded {
+                            LazyVStack(alignment: .leading, spacing: 4) {
+                                ForEach(Array(importMissed.enumerated()), id: \.offset) { _, item in
+                                    Text(item)
+                                        .font(.aura(12))
+                                        .foregroundStyle(Color.auraSecondary)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                            .padding(.top, 8)
+                        }
+                    } label: {
+                        Text("未匹配 / 未导入明细（\(importMissed.count) 项）")
+                            .font(.aura(12.5, .medium))
+                            .foregroundStyle(Color.auraSecondary)
+                    }
+                    .padding(12)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.04)))
+                }
                 if tracks.isEmpty {
                     EmptyStateView(icon: "music.note.list", title: emptyTitle, message: emptyMessage)
                 } else {
@@ -73,9 +109,9 @@ struct CollectionDetailView<HeaderArt: View>: View {
                         .padding(.top, 10)
                 }
             }
-            .padding(.horizontal, 34)
-            .padding(.top, 28)
-            .padding(.bottom, 130)
+            .padding(.horizontal, isCompact ? 18 : 34)
+            .padding(.top, isCompact ? 14 : 28)
+            .padding(.bottom, isCompact ? 172 : 130)
         }
         .alert("重命名歌单", isPresented: $isRenamePresented) {
             TextField("歌单名称", text: $renameText)
@@ -95,34 +131,65 @@ struct CollectionDetailView<HeaderArt: View>: View {
         }
     }
 
+    @ViewBuilder
     private var heroHeader: some View {
-        HStack(alignment: .bottom, spacing: 26) {
-            headerArt()
-            VStack(alignment: .leading, spacing: 8) {
-                Text(eyebrow.uppercased())
-                    .font(.system(size: 11, weight: .bold))
-                    .tracking(1.4)
-                    .foregroundStyle(Color.auraSecondary)
-                Text(title)
-                    .font(.system(size: 34, weight: .heavy))
-                    .foregroundStyle(Color.auraText)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.6)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let note, !note.isEmpty {
-                    Text(note)
-                        .font(.aura(13))
+        if isCompact {
+            VStack(alignment: .center, spacing: 14) {
+                headerArt()
+                VStack(alignment: .center, spacing: 6) {
+                    Text(eyebrow.uppercased())
+                        .font(.system(size: 11, weight: .bold))
+                        .tracking(1.4)
                         .foregroundStyle(Color.auraSecondary)
-                        .lineSpacing(2)
+                    Text(title)
+                        .font(.system(size: 26, weight: .heavy))
+                        .foregroundStyle(Color.auraText)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.7)
+                    if let note, !note.isEmpty {
+                        Text(note)
+                            .font(.aura(12.5))
+                            .foregroundStyle(Color.auraSecondary)
+                            .multilineTextAlignment(.center)
+                            .lineSpacing(2)
+                    }
+                    Text(meta)
+                        .font(.aura(12.5, .medium))
+                        .foregroundStyle(Color.auraSecondary)
                 }
-                Text(meta)
-                    .font(.aura(13, .medium))
-                    .foregroundStyle(Color.auraSecondary)
             }
-            .padding(.bottom, 6)
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 4)
+        } else {
+            HStack(alignment: .bottom, spacing: 26) {
+                headerArt()
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(eyebrow.uppercased())
+                        .font(.system(size: 11, weight: .bold))
+                        .tracking(1.4)
+                        .foregroundStyle(Color.auraSecondary)
+                    Text(title)
+                        .font(.system(size: 34, weight: .heavy))
+                        .foregroundStyle(Color.auraText)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.6)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let note, !note.isEmpty {
+                        Text(note)
+                            .font(.aura(13))
+                            .foregroundStyle(Color.auraSecondary)
+                            .lineSpacing(2)
+                    }
+                    Text(meta)
+                        .font(.aura(13, .medium))
+                        .foregroundStyle(Color.auraSecondary)
+                }
+                .padding(.bottom, 6)
+                Spacer(minLength: 0)
+            }
+            .padding(.top, 8)
         }
-        .padding(.top, 8)
     }
 
     private var actionBar: some View {
@@ -171,7 +238,7 @@ struct CollectionDetailView<HeaderArt: View>: View {
         // view) before the first frame can be shown.
         LazyVStack(alignment: .leading, spacing: 2) {
             if isEditable, let playlistId {
-                ForEach(Array(tracks.enumerated()), id: \.element.key) { index, track in
+                ForEach(Array(tracks.enumerated()), id: \.offset) { index, track in
                     PlaylistTrackRow(
                         track: track,
                         context: tracks,
@@ -180,7 +247,7 @@ struct CollectionDetailView<HeaderArt: View>: View {
                     )
                 }
             } else {
-                ForEach(Array(tracks.enumerated()), id: \.element.key) { index, track in
+                ForEach(Array(tracks.enumerated()), id: \.offset) { index, track in
                     TrackRow(
                         track: track,
                         context: tracks,

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct QueuePanel: View {
     @Environment(AppModel.self) private var model
+    var isModalSheet: Bool = false
 
     private func close() {
         withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
@@ -16,7 +17,8 @@ struct QueuePanel: View {
                 .fill(Color.auraSeparator)
                 .frame(height: 1)
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 6) {
+                // Lazy so queues with thousands of songs only build visible rows.
+                LazyVStack(alignment: .leading, spacing: 6) {
                     if let current = model.currentTrack {
                         sectionLabel("正在播放")
                         currentRow(current)
@@ -58,15 +60,15 @@ struct QueuePanel: View {
             }
             footer
         }
-        .frame(width: 348)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .glassEffect(.regular.tint(Color.black.opacity(0.28)), in: .rect(cornerRadius: 24))
-        .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.8)
-                .allowsHitTesting(false)
-        )
-        .shadow(color: .black.opacity(0.45), radius: 30, x: 0, y: 16)
+        .frame(width: isModalSheet ? nil : 348)
+        .frame(maxWidth: isModalSheet ? .infinity : 348, maxHeight: .infinity, alignment: .top)
+        .background {
+            if isModalSheet {
+                LinearGradient(colors: [.auraBgTop, .auraBgBottom], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    .ignoresSafeArea()
+            }
+        }
+        .modifier(QueueGlassChrome(enabled: !isModalSheet))
     }
 
     private var header: some View {
@@ -113,7 +115,7 @@ struct QueuePanel: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.06)))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
     }
 
     private var footer: some View {
@@ -134,7 +136,7 @@ struct QueuePanel: View {
         .padding(.vertical, 12)
         .background(
             Rectangle()
-                .fill(Color.white.opacity(0.035))
+                .fill(Color.primary.opacity(0.035))
                 .overlay(alignment: .top) {
                     Rectangle().fill(Color.auraSeparator).frame(height: 1)
                 }
@@ -185,7 +187,7 @@ private struct QueueRow: View {
         .padding(.vertical, 6)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(targeted ? Color.auraAccent.opacity(0.18) : Color.white.opacity(hovering ? 0.07 : 0))
+                .fill(targeted ? Color.auraAccent.opacity(0.18) : Color.primary.opacity(hovering ? 0.06 : 0))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -230,5 +232,25 @@ private struct QueueRow: View {
             }
         }
         .animation(.easeOut(duration: 0.14), value: hovering)
+    }
+}
+
+private struct QueueGlassChrome: ViewModifier {
+    let enabled: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .glassEffect(.regular.tint(Color.auraGlassTint), in: .rect(cornerRadius: 24))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .strokeBorder(Color.auraStroke, lineWidth: 0.8)
+                        .allowsHitTesting(false)
+                )
+                .shadow(color: .black.opacity(0.45), radius: 30, x: 0, y: 16)
+        } else {
+            content
+        }
     }
 }

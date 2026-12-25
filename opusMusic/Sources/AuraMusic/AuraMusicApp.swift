@@ -1,13 +1,22 @@
+#if os(macOS)
 import AppKit
+#elseif canImport(UIKit)
+import UIKit
+#endif
 import SwiftUI
 
 @main
 struct AuraMusicApp: App {
+#if os(macOS)
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+#elseif canImport(UIKit)
+    @UIApplicationDelegateAdaptor(IOSAppDelegate.self) private var appDelegate
+#endif
     @AuraState private var model = AppModel()
 
     var body: some Scene {
-        Window("opus", id: "main") {
+#if os(macOS)
+        Window("Opus", id: "main") {
             RootView()
                 .environment(model)
                 .environment(model.settings)
@@ -18,11 +27,24 @@ struct AuraMusicApp: App {
         .commands {
             AuraCommands(model: model)
         }
+#else
+        WindowGroup {
+            RootView()
+                .environment(model)
+                .environment(model.settings)
+        }
+#endif
     }
 }
 
+#if os(macOS)
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        AppSettings.currentAppearanceMode().applyToAppKit()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        AppSettings.currentAppearanceMode().applyToAppKit()
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -172,8 +194,8 @@ struct AuraCommands: Commands {
         }
 
         CommandGroup(replacing: .help) {
-            Button("opus 使用说明") {
-                model.showToast("opus · Bilibili + LX 音乐源（网易云 / QQ / 酷狗 / 酷我 / 咪咕）· SwiftUI + Rust", icon: "questionmark.circle")
+            Button("Opus 使用说明") {
+                model.showToast("Opus · Bilibili + LX 音乐源（网易云 / QQ / 酷狗 / 酷我 / 咪咕）· SwiftUI + Rust", icon: "questionmark.circle")
             }
         }
 
@@ -185,3 +207,17 @@ struct AuraCommands: Commands {
         }
     }
 }
+#elseif canImport(UIKit)
+final class IOSAppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        PlatformAudioSession.configureForPlayback()
+        Task { @MainActor in
+            AppSettings.currentAppearanceMode().applyToAppKit()
+        }
+        return true
+    }
+}
+#endif

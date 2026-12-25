@@ -2,6 +2,17 @@ import SwiftUI
 
 struct SearchView: View {
     @Environment(AppModel.self) private var model
+#if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+#endif
+
+    private var isCompact: Bool {
+#if os(iOS)
+        horizontalSizeClass == .compact
+#else
+        false
+#endif
+    }
 
     private let suggestions = ["周杰伦 晴天", "林俊杰 江南", "陈奕迅 十年", "邓紫棋 光年之外", "五月天 倔强", "孙燕姿 遇见", "王菲 红豆"]
 
@@ -23,31 +34,42 @@ struct SearchView: View {
                         resultsList
                     }
                 }
-                .padding(.horizontal, 34)
+                .padding(.horizontal, isCompact ? 18 : 34)
                 .padding(.vertical, 6)
-                .padding(.bottom, 130)
+                .padding(.bottom, isCompact ? 172 : 130)
             }
         }
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 14) {
+            if isCompact {
+                VStack(alignment: .leading, spacing: 10) {
                     Text("搜索")
-                        .font(.aura(34, .bold))
+                        .font(.aura(30, .bold))
                         .foregroundStyle(Color.auraText)
-                    Text("在 Bilibili 与 LX 音乐源中寻找下一首想听的歌")
-                        .font(.aura(13.5))
-                        .foregroundStyle(Color.auraSecondary)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        platformPicker
+                    }
                 }
-                Spacer()
-                platformPicker
+            } else {
+                HStack(alignment: .center) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("搜索")
+                            .font(.aura(34, .bold))
+                            .foregroundStyle(Color.auraText)
+                        Text("在 Bilibili 与 LX 音乐源中寻找下一首想听的歌")
+                            .font(.aura(13.5))
+                            .foregroundStyle(Color.auraSecondary)
+                    }
+                    Spacer()
+                    platformPicker
+                }
             }
             searchBar
         }
-        .padding(.horizontal, 34)
-        .padding(.top, 34)
+        .padding(.horizontal, isCompact ? 18 : 34)
+        .padding(.top, isCompact ? 16 : 34)
         .padding(.bottom, 14)
     }
 
@@ -122,13 +144,13 @@ struct SearchView: View {
         .padding(.horizontal, 16)
         .frame(height: 48)
         .glassEffect(.regular, in: .rect(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.auraStroke, lineWidth: 0.6))
     }
 
     private func noticeBanner(_ text: String) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "info.circle.fill")
-                .foregroundStyle(Color(red: 1.0, green: 0.72, blue: 0.35))
+                .foregroundStyle(Color.auraWarningText)
             Text(text)
                 .font(.aura(12.5))
                 .foregroundStyle(Color.auraText.opacity(0.82))
@@ -185,19 +207,36 @@ struct SearchView: View {
                     }
                 }
             }
-            HStack(spacing: 14) {
-                SourceInfoCard(
-                    symbol: "play.tv.fill",
-                    tint: Color.auraBlue,
-                    title: "Bilibili",
-                    detail: "搜索 MV、现场与 Hi-Res 投稿，自动挑选高质量音轨；支持收藏夹与视频链接导入。"
-                )
-                SourceInfoCard(
-                    symbol: "sparkles",
-                    tint: Color.auraPurple,
-                    title: "LX 音乐源 · 五大平台",
-                    detail: "聚合网易云、QQ、酷狗、酷我与咪咕曲库，按标题、歌手与时长大致匹配优质音源；VIP 曲目自动切换试听片段。"
-                )
+            if isCompact {
+                VStack(spacing: 12) {
+                    SourceInfoCard(
+                        symbol: "play.tv.fill",
+                        tint: Color.auraBlue,
+                        title: "Bilibili",
+                        detail: "搜索 MV、现场与 Hi-Res 投稿，自动挑选高质量音轨；支持收藏夹与视频链接导入。"
+                    )
+                    SourceInfoCard(
+                        symbol: "sparkles",
+                        tint: Color.auraPurple,
+                        title: "LX 音乐源 · 五大平台",
+                        detail: "聚合网易云、QQ、酷狗、酷我与咪咕曲库，按标题、歌手与时长大致匹配优质音源；VIP 曲目自动切换试听片段。"
+                    )
+                }
+            } else {
+                HStack(spacing: 14) {
+                    SourceInfoCard(
+                        symbol: "play.tv.fill",
+                        tint: Color.auraBlue,
+                        title: "Bilibili",
+                        detail: "搜索 MV、现场与 Hi-Res 投稿，自动挑选高质量音轨；支持收藏夹与视频链接导入。"
+                    )
+                    SourceInfoCard(
+                        symbol: "sparkles",
+                        tint: Color.auraPurple,
+                        title: "LX 音乐源 · 五大平台",
+                        detail: "聚合网易云、QQ、酷狗、酷我与咪咕曲库，按标题、歌手与时长大致匹配优质音源；VIP 曲目自动切换试听片段。"
+                    )
+                }
             }
         }
         .padding(.top, 8)
@@ -218,11 +257,13 @@ struct SearchView: View {
                     .foregroundStyle(Color.auraSecondary)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4)
-                    .background(Capsule(style: .continuous).fill(Color.white.opacity(0.07)))
+                    .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.06)))
             }
             .padding(.bottom, 4)
-            ForEach(Array(model.searchResults.enumerated()), id: \.element.key) { index, track in
-                TrackRow(track: track, context: model.searchResults, number: index + 1, showAlbum: true)
+            LazyVStack(alignment: .leading, spacing: 2) {
+                ForEach(Array(model.searchResults.enumerated()), id: \.element.key) { index, track in
+                    TrackRow(track: track, context: model.searchResults, number: index + 1, showAlbum: true)
+                }
             }
         }
     }
@@ -244,8 +285,8 @@ private struct SuggestionChip: View {
             .foregroundStyle(hovering ? Color.auraText : Color.auraText.opacity(0.82))
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
-            .background(Capsule(style: .continuous).fill(Color.white.opacity(hovering ? 0.12 : 0.07)))
-            .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(hovering ? 0.18 : 0.08), lineWidth: 0.6))
+            .background(Capsule(style: .continuous).fill(Color.primary.opacity(hovering ? 0.09 : 0.05)))
+            .overlay(Capsule(style: .continuous).strokeBorder(Color.primary.opacity(hovering ? 0.14 : 0.08), lineWidth: 0.6))
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
@@ -282,7 +323,7 @@ private struct SourceInfoCard: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.045)))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(0.07), lineWidth: 0.6))
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(0.035)))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.auraStroke, lineWidth: 0.6))
     }
 }

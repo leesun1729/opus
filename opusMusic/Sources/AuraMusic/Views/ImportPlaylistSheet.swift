@@ -1,4 +1,6 @@
+#if os(macOS)
 import AppKit
+#endif
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -37,6 +39,11 @@ struct ImportPlaylistSheet: View {
     @AuraState private var isDropTarget = false
     @AuraState private var isImporting = false
     @AuraState private var errorMessage: String? = nil
+#if os(iOS)
+    @AuraState private var showsFileImporter = false
+#endif
+
+    private let maxTextLines = 2000
 
     private var canImport: Bool {
         guard !isImporting else { return false }
@@ -59,26 +66,38 @@ struct ImportPlaylistSheet: View {
     var body: some View {
         ZStack {
             LinearGradient(
-                colors: [Color(red: 0.11, green: 0.09, blue: 0.13), Color(red: 0.055, green: 0.045, blue: 0.075)],
+                colors: [Color.auraBgTop, Color.auraBgBottom],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
             .ignoresSafeArea()
 
-            VStack(alignment: .leading, spacing: 20) {
-                header
-                tabBar
-                contentArea
-                nameField
-                if let errorMessage {
-                    errorBanner(errorMessage)
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 20) {
+                    header
+                    tabBar
+                    contentArea
+                    nameField
+                    if let errorMessage {
+                        errorBanner(errorMessage)
+                    }
+                    footer
                 }
-                footer
+                .padding(24)
             }
-            .padding(28)
         }
+#if os(macOS)
         .frame(width: 600)
-        .preferredColorScheme(.dark)
+#else
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .fileImporter(
+            isPresented: $showsFileImporter,
+            allowedContentTypes: Self.importContentTypes,
+            allowsMultipleSelection: false
+        ) { result in
+            handleImportedFile(result)
+        }
+#endif
         .interactiveDismissDisabled(isImporting)
     }
 
@@ -148,8 +167,8 @@ struct ImportPlaylistSheet: View {
             }
         }
         .padding(5)
-        .background(Capsule(style: .continuous).fill(Color.white.opacity(0.06)))
-        .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.07), lineWidth: 0.6))
+        .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.05)))
+        .overlay(Capsule(style: .continuous).strokeBorder(Color.auraStroke, lineWidth: 0.6))
     }
 
     @ViewBuilder
@@ -191,8 +210,8 @@ struct ImportPlaylistSheet: View {
             }
             .padding(.horizontal, 14)
             .frame(height: 44)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.black.opacity(0.28)))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.09), lineWidth: 0.7))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.auraInputBg))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.auraStroke, lineWidth: 0.7))
 
             VStack(alignment: .leading, spacing: 7) {
                 LinkHelpRow(icon: "play.rectangle.fill", text: "Bilibili 视频链接或 BV 号：导入该视频（多 P 自动拆分为多首）")
@@ -202,8 +221,8 @@ struct ImportPlaylistSheet: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.035)))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.06), lineWidth: 0.6))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.035)))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.auraStroke, lineWidth: 0.6))
         }
     }
 
@@ -227,8 +246,8 @@ struct ImportPlaylistSheet: View {
                     .disabled(isImporting)
             }
             .frame(height: 164)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.black.opacity(0.28)))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.09), lineWidth: 0.7))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.auraInputBg))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.auraStroke, lineWidth: 0.7))
 
             HStack(spacing: 12) {
                 Text("匹配平台")
@@ -244,12 +263,12 @@ struct ImportPlaylistSheet: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 360)
+                .frame(maxWidth: 360)
                 .disabled(isImporting)
                 Spacer(minLength: 0)
-                Text("已填写 \(lineCount(textPayload).count) / 200 行")
+                Text("已填写 \(lineCount(textPayload).count) / \(maxTextLines) 行")
                     .font(.aura(11.5).monospacedDigit())
-                    .foregroundStyle(lineCount(textPayload).count > 200 ? Color(red: 1.0, green: 0.45, blue: 0.45) : Color.auraTertiary)
+                    .foregroundStyle(lineCount(textPayload).count > maxTextLines ? Color.auraErrorText : Color.auraTertiary)
             }
         }
     }
@@ -258,10 +277,10 @@ struct ImportPlaylistSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             ZStack {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(isDropTarget ? Color.auraAccent.opacity(0.12) : Color.white.opacity(0.035))
+                    .fill(isDropTarget ? Color.auraAccent.opacity(0.12) : Color.primary.opacity(0.04))
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .strokeBorder(style: StrokeStyle(lineWidth: 1.4, dash: [7, 6]))
-                    .foregroundStyle(isDropTarget ? Color.auraAccent.opacity(0.9) : Color.white.opacity(0.18))
+                    .foregroundStyle(isDropTarget ? Color.auraAccent.opacity(0.9) : Color.auraTertiary)
                 if let url = pickedFileURL {
                     VStack(spacing: 10) {
                         Image(systemName: fileIcon(for: url))
@@ -333,18 +352,18 @@ struct ImportPlaylistSheet: View {
                 .disabled(isImporting)
                 .padding(.horizontal, 12)
                 .frame(height: 36)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.black.opacity(0.25)))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6))
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.auraInputBg))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.auraStroke, lineWidth: 0.6))
         }
     }
 
     private func errorBanner(_ message: String) -> some View {
         HStack(alignment: .top, spacing: 9) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(Color(red: 1.0, green: 0.45, blue: 0.45))
+                .foregroundStyle(Color.auraErrorText)
             Text(message)
                 .font(.aura(12.5))
-                .foregroundStyle(Color(red: 1.0, green: 0.78, blue: 0.78))
+                .foregroundStyle(Color.auraErrorBannerText)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
@@ -428,15 +447,20 @@ struct ImportPlaylistSheet: View {
         }
     }
 
-    private func pickFile() {
-        let panel = NSOpenPanel()
+    private static var importContentTypes: [UTType] {
         var types: [UTType] = [.json, .plainText]
         for ext in ["m3u", "m3u8", "txt"] {
             if let type = UTType(filenameExtension: ext) {
                 types.append(type)
             }
         }
-        panel.allowedContentTypes = types
+        return types
+    }
+
+    private func pickFile() {
+#if os(macOS)
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = Self.importContentTypes
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
@@ -446,7 +470,33 @@ struct ImportPlaylistSheet: View {
             pickedFileURL = url
             errorMessage = nil
         }
+#else
+        showsFileImporter = true
+#endif
     }
+
+#if os(iOS)
+    private func handleImportedFile(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            let destDir = FileManager.default.temporaryDirectory.appendingPathComponent("opus-import", isDirectory: true)
+            try? FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+            let dest = destDir.appendingPathComponent("\(UUID().uuidString)-\(url.lastPathComponent)")
+            do {
+                try FileManager.default.copyItem(at: url, to: dest)
+                pickedFileURL = dest
+                errorMessage = nil
+            } catch {
+                errorMessage = "读取文件失败：\(error.localizedDescription)"
+            }
+        case .failure(let error):
+            errorMessage = "选择文件失败：\(error.localizedDescription)"
+        }
+    }
+#endif
 
     private func fileIcon(for url: URL) -> String {
         switch url.pathExtension.lowercased() {

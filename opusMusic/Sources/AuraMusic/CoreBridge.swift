@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import CAuraCore
 
@@ -49,10 +50,9 @@ final class CoreBridge: @unchecked Sendable {
             return .failure(CoreError("AuraCore 返回空指针"))
         }
         defer { aura_string_free(raw) }
-        let text = String(cString: raw)
-        guard let data = text.data(using: .utf8) else {
-            return .failure(CoreError("响应编码无效"))
-        }
+        // Copy UTF-8 bytes once into Data instead of C string -> String -> Data.
+        let byteCount = Int(strlen(raw))
+        let data = Data(bytes: raw, count: byteCount)
         do {
             let decoder = JSONDecoder()
             decoder.keyDecodingStrategy = .convertFromSnakeCase
@@ -62,6 +62,7 @@ final class CoreBridge: @unchecked Sendable {
             }
             return .failure(CoreError(env.error ?? "未知错误"))
         } catch {
+            let text = String(cString: raw)
             let preview = String(text.prefix(160))
             return .failure(CoreError("解析核心响应失败: \(error.localizedDescription) · \(preview)"))
         }
@@ -162,37 +163,37 @@ final class CoreBridge: @unchecked Sendable {
         call { aura_library_state($0) }
     }
 
-    func createPlaylist(name: String) -> Result<LibraryState, CoreError> {
+    func createPlaylist(name: String) -> Result<Playlist, CoreError> {
         call { aura_library_create_playlist($0, name) }
     }
 
-    func deletePlaylist(id: String) -> Result<LibraryState, CoreError> {
+    func deletePlaylist(id: String) -> Result<DeletedPlaylistResult, CoreError> {
         call { aura_library_delete_playlist($0, id) }
     }
 
-    func renamePlaylist(id: String, name: String) -> Result<LibraryState, CoreError> {
+    func renamePlaylist(id: String, name: String) -> Result<Playlist, CoreError> {
         call { aura_library_rename_playlist($0, id, name) }
     }
 
-    func addTracks(playlistId: String, tracks: [Track]) -> Result<LibraryState, CoreError> {
+    func addTracks(playlistId: String, tracks: [Track]) -> Result<Playlist, CoreError> {
         guard let json = encode(tracks) else { return .failure(CoreError("曲目编码失败")) }
         return call { aura_library_add_tracks($0, playlistId, json) }
     }
 
-    func removeTrack(playlistId: String, trackKey: String) -> Result<LibraryState, CoreError> {
+    func removeTrack(playlistId: String, trackKey: String) -> Result<Playlist, CoreError> {
         call { aura_library_remove_track($0, playlistId, trackKey) }
     }
 
-    func moveTrack(playlistId: String, from: Int, to: Int) -> Result<LibraryState, CoreError> {
+    func moveTrack(playlistId: String, from: Int, to: Int) -> Result<Playlist, CoreError> {
         call { aura_library_move_track($0, playlistId, Int32(from), Int32(to)) }
     }
 
-    func toggleFavorite(_ track: Track) -> Result<LibraryState, CoreError> {
+    func toggleFavorite(_ track: Track) -> Result<FavoritesResult, CoreError> {
         guard let json = encode(track) else { return .failure(CoreError("曲目编码失败")) }
         return call { aura_library_toggle_favorite($0, json) }
     }
 
-    func recordPlay(_ track: Track) -> Result<LibraryState, CoreError> {
+    func recordPlay(_ track: Track) -> Result<RecentResult, CoreError> {
         guard let json = encode(track) else { return .failure(CoreError("曲目编码失败")) }
         return call { aura_library_record_play($0, json) }
     }

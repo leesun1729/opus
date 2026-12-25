@@ -1,0 +1,420 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		CD941551FC74840C560642D4 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F8223C4A1ADE254B3417FC5 /* AppModel.swift */; };
+		1F45E125D4BF009B448E41ED /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D230336441C6C25FA71511B /* AppSettings.swift */; };
+		2294E7250E7F03CE53123E1D /* ArtworkStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8701722AFC7B9A33FE84C63B /* ArtworkStore.swift */; };
+		00CD0753E687DA681C97DB23 /* AudioBeatAnalyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 008849D93361C0F35EDF9DAB /* AudioBeatAnalyzer.swift */; };
+		DC9266B4C44F35CF17FB9632 /* AuraMusicApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF6C506315BBB11732A9F129 /* AuraMusicApp.swift */; };
+		718ECBECAB048D021EF0FF54 /* Compat.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40AB1FF75EE032881F2F14AE /* Compat.swift */; };
+		73870017A783D05C82C6C7AE /* CoreBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = F55C8E4EC8122261FBAB78D1 /* CoreBridge.swift */; };
+		FBEC82F656534DAC589990DB /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB48C53E33C7ED2AC7408399 /* Models.swift */; };
+		3F302A0FC867A1DE23232677 /* Platform.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65E64F1681B3945F704E703C /* Platform.swift */; };
+		B27909356135B1F02D60D288 /* PlayerEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 341BA6FE53E1D26BF9739326 /* PlayerEngine.swift */; };
+		59ABF78B74C40AD5CC0C6F26 /* NowPlayingCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4494E4FF6BE456102282A60B /* NowPlayingCenter.swift */; };
+		9EBAE385430662A705F3A872 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A97605D778DFFA0A5AE6713 /* Theme.swift */; };
+		8EE4C7274C90A1911DD0544D /* AMLLLyricsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EE76C0C44D5C73059E59168 /* AMLLLyricsView.swift */; };
+		7D2CB86B2AF0B6361DADCD40 /* ArtworkComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA790EAC30A4516F5D4D67CD /* ArtworkComponents.swift */; };
+		F988427FFC68440EEB746B9D /* BrandLogo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99E0E1EB7B7E7140A7822E86 /* BrandLogo.swift */; };
+		DFF94BAEADF00B90B0FD22E9 /* CollectionDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 285A2864AB81BACF54A6FA69 /* CollectionDetailView.swift */; };
+		774BF74D7A6347A2E7C4A309 /* CollectionViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37DE38C90B27E620306AE141 /* CollectionViews.swift */; };
+		F6BD1D19DF3D6D98D5F306A2 /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 911B36B4E81662DD61EA10A8 /* Components.swift */; };
+		734675A146208F30C8FCF9D3 /* HomeCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 799963390CCAEE06CFEA1ECA /* HomeCards.swift */; };
+		61F963E76B557BB000DE78F5 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 969DEA79891BE4D929BF01A4 /* HomeView.swift */; };
+		5F834E8DBD32584409BFD487 /* ImportPlaylistSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B83398628FE545061D8F08F8 /* ImportPlaylistSheet.swift */; };
+		8F6B54F38ECC2E159BAFCB3F /* LyricsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA14D609DF7490A10CC8E3C2 /* LyricsView.swift */; };
+		35F346E76803AFDE4DA74BA9 /* NowPlayingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F08FC4B7607778D9F7C9021 /* NowPlayingView.swift */; };
+		526167805E0099C022D3A9CF /* PlayerBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC40BABCC06EA93F34688B8B /* PlayerBarView.swift */; };
+		630C67D1179DB19E7F08ECD3 /* QueueView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FBB746E67ABD377A866ED68 /* QueueView.swift */; };
+		B35ECA993A18D3CBDF9BD8FE /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F533076E7AA3E46A4C35542D /* RootView.swift */; };
+		3D92D1BBA6646BF7937CF2DF /* SearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3416C27AE6065D2F31CEF5FE /* SearchView.swift */; };
+		B111FA6361969E6658FC36BE /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2645DFF81B5508B8A5157477 /* SettingsView.swift */; };
+		F669C092964EECC549C4E7F1 /* SidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6FF96FA8009E659041DF2E9 /* SidebarView.swift */; };
+		80D01F492AD5307339BDE578 /* TrackRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0048E169225EDD985E59467B /* TrackRow.swift */; };
+		BCDEA934D2501353B4C4CE9F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = CFDBAC21689581B04CB7ABB5 /* Assets.xcassets */; };
+		712AA4524924537FAA8CC065 /* OpusIcon.png in Resources */ = {isa = PBXBuildFile; fileRef = AD23441E89512E76F323F1F1 /* OpusIcon.png */; };
+		2E124992023374A9FF940671 /* amll in Resources */ = {isa = PBXBuildFile; fileRef = 648C27D5CF0DF1CB22FC31D1 /* amll */; };
+		75C8BD6A03FE29F4A913A187 /* CAuraCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 100BBC4706C38131177C443E /* CAuraCore.xcframework */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		2F8223C4A1ADE254B3417FC5 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AppModel.swift"; path = "../opusMusic/Sources/AuraMusic/AppModel.swift"; sourceTree = "<group>"; };
+		9D230336441C6C25FA71511B /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AppSettings.swift"; path = "../opusMusic/Sources/AuraMusic/AppSettings.swift"; sourceTree = "<group>"; };
+		8701722AFC7B9A33FE84C63B /* ArtworkStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ArtworkStore.swift"; path = "../opusMusic/Sources/AuraMusic/ArtworkStore.swift"; sourceTree = "<group>"; };
+		008849D93361C0F35EDF9DAB /* AudioBeatAnalyzer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AudioBeatAnalyzer.swift"; path = "../opusMusic/Sources/AuraMusic/AudioBeatAnalyzer.swift"; sourceTree = "<group>"; };
+		FF6C506315BBB11732A9F129 /* AuraMusicApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AuraMusicApp.swift"; path = "../opusMusic/Sources/AuraMusic/AuraMusicApp.swift"; sourceTree = "<group>"; };
+		40AB1FF75EE032881F2F14AE /* Compat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "Compat.swift"; path = "../opusMusic/Sources/AuraMusic/Compat.swift"; sourceTree = "<group>"; };
+		F55C8E4EC8122261FBAB78D1 /* CoreBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CoreBridge.swift"; path = "../opusMusic/Sources/AuraMusic/CoreBridge.swift"; sourceTree = "<group>"; };
+		DB48C53E33C7ED2AC7408399 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "Models.swift"; path = "../opusMusic/Sources/AuraMusic/Models.swift"; sourceTree = "<group>"; };
+		65E64F1681B3945F704E703C /* Platform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "Platform.swift"; path = "../opusMusic/Sources/AuraMusic/Platform.swift"; sourceTree = "<group>"; };
+		341BA6FE53E1D26BF9739326 /* PlayerEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PlayerEngine.swift"; path = "../opusMusic/Sources/AuraMusic/PlayerEngine.swift"; sourceTree = "<group>"; };
+		4494E4FF6BE456102282A60B /* NowPlayingCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NowPlayingCenter.swift"; path = "../opusMusic/Sources/AuraMusic/System/NowPlayingCenter.swift"; sourceTree = "<group>"; };
+		5A97605D778DFFA0A5AE6713 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "Theme.swift"; path = "../opusMusic/Sources/AuraMusic/Theme.swift"; sourceTree = "<group>"; };
+		3EE76C0C44D5C73059E59168 /* AMLLLyricsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AMLLLyricsView.swift"; path = "../opusMusic/Sources/AuraMusic/Views/AMLLLyricsView.swift"; sourceTree = "<group>"; };
+		DA790EAC30A4516F5D4D67CD /* ArtworkComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ArtworkComponents.swift"; path = "../opusMusic/Sources/AuraMusic/Views/ArtworkComponents.swift"; sourceTree = "<group>"; };
+		99E0E1EB7B7E7140A7822E86 /* BrandLogo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BrandLogo.swift"; path = "../opusMusic/Sources/AuraMusic/Views/BrandLogo.swift"; sourceTree = "<group>"; };
+		285A2864AB81BACF54A6FA69 /* CollectionDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CollectionDetailView.swift"; path = "../opusMusic/Sources/AuraMusic/Views/CollectionDetailView.swift"; sourceTree = "<group>"; };
+		37DE38C90B27E620306AE141 /* CollectionViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CollectionViews.swift"; path = "../opusMusic/Sources/AuraMusic/Views/CollectionViews.swift"; sourceTree = "<group>"; };
+		911B36B4E81662DD61EA10A8 /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "Components.swift"; path = "../opusMusic/Sources/AuraMusic/Views/Components.swift"; sourceTree = "<group>"; };
+		799963390CCAEE06CFEA1ECA /* HomeCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HomeCards.swift"; path = "../opusMusic/Sources/AuraMusic/Views/HomeCards.swift"; sourceTree = "<group>"; };
+		969DEA79891BE4D929BF01A4 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HomeView.swift"; path = "../opusMusic/Sources/AuraMusic/Views/HomeView.swift"; sourceTree = "<group>"; };
+		B83398628FE545061D8F08F8 /* ImportPlaylistSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ImportPlaylistSheet.swift"; path = "../opusMusic/Sources/AuraMusic/Views/ImportPlaylistSheet.swift"; sourceTree = "<group>"; };
+		DA14D609DF7490A10CC8E3C2 /* LyricsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LyricsView.swift"; path = "../opusMusic/Sources/AuraMusic/Views/LyricsView.swift"; sourceTree = "<group>"; };
+		4F08FC4B7607778D9F7C9021 /* NowPlayingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NowPlayingView.swift"; path = "../opusMusic/Sources/AuraMusic/Views/NowPlayingView.swift"; sourceTree = "<group>"; };
+		BC40BABCC06EA93F34688B8B /* PlayerBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PlayerBarView.swift"; path = "../opusMusic/Sources/AuraMusic/Views/PlayerBarView.swift"; sourceTree = "<group>"; };
+		8FBB746E67ABD377A866ED68 /* QueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "QueueView.swift"; path = "../opusMusic/Sources/AuraMusic/Views/QueueView.swift"; sourceTree = "<group>"; };
+		F533076E7AA3E46A4C35542D /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RootView.swift"; path = "../opusMusic/Sources/AuraMusic/Views/RootView.swift"; sourceTree = "<group>"; };
+		3416C27AE6065D2F31CEF5FE /* SearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SearchView.swift"; path = "../opusMusic/Sources/AuraMusic/Views/SearchView.swift"; sourceTree = "<group>"; };
+		2645DFF81B5508B8A5157477 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SettingsView.swift"; path = "../opusMusic/Sources/AuraMusic/Views/SettingsView.swift"; sourceTree = "<group>"; };
+		F6FF96FA8009E659041DF2E9 /* SidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SidebarView.swift"; path = "../opusMusic/Sources/AuraMusic/Views/SidebarView.swift"; sourceTree = "<group>"; };
+		0048E169225EDD985E59467B /* TrackRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TrackRow.swift"; path = "../opusMusic/Sources/AuraMusic/Views/TrackRow.swift"; sourceTree = "<group>"; };
+		F02C9BB2FF9467330C78351B /* Opus.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Opus.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		3FB6BD64A997C517BC11CC6E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		CFDBAC21689581B04CB7ABB5 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		AD23441E89512E76F323F1F1 /* OpusIcon.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = OpusIcon.png; path = ../opusMusic/Resources/OpusIcon.png; sourceTree = "<group>"; };
+		648C27D5CF0DF1CB22FC31D1 /* amll */ = {isa = PBXFileReference; lastKnownFileType = folder; name = amll; path = ../opusMusic/Resources/amll; sourceTree = "<group>"; };
+		100BBC4706C38131177C443E /* CAuraCore.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = CAuraCore.xcframework; path = Frameworks/CAuraCore.xcframework; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		CF5BDB0BEAFE176F9629192A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				75C8BD6A03FE29F4A913A187 /* CAuraCore.xcframework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		ADCF10F76EBF2A74473E9DC4 = {
+			isa = PBXGroup;
+			children = (
+				9642F1047C1002A1EE72F0DB /* AuraMusic */,
+				22D02A9EFAC9B3FBBAEBE062 /* Resources */,
+				ED2F3B048716C9DC7573911C /* Frameworks */,
+				00C45FD35CB0F9C5F764F070 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		9642F1047C1002A1EE72F0DB /* AuraMusic */ = {
+			isa = PBXGroup;
+			children = (
+				2F8223C4A1ADE254B3417FC5 /* AppModel.swift */,
+				9D230336441C6C25FA71511B /* AppSettings.swift */,
+				8701722AFC7B9A33FE84C63B /* ArtworkStore.swift */,
+				008849D93361C0F35EDF9DAB /* AudioBeatAnalyzer.swift */,
+				FF6C506315BBB11732A9F129 /* AuraMusicApp.swift */,
+				40AB1FF75EE032881F2F14AE /* Compat.swift */,
+				F55C8E4EC8122261FBAB78D1 /* CoreBridge.swift */,
+				DB48C53E33C7ED2AC7408399 /* Models.swift */,
+				65E64F1681B3945F704E703C /* Platform.swift */,
+				341BA6FE53E1D26BF9739326 /* PlayerEngine.swift */,
+				5A97605D778DFFA0A5AE6713 /* Theme.swift */,
+				E867ADB535E32238AE212E00 /* System */,
+				7EFEE443E878286B9201B84F /* Views */,
+			);
+			name = AuraMusic;
+			sourceTree = "<group>";
+		};
+		E867ADB535E32238AE212E00 /* System */ = {
+			isa = PBXGroup;
+			children = (
+				4494E4FF6BE456102282A60B /* NowPlayingCenter.swift */,
+			);
+			name = System;
+			sourceTree = "<group>";
+		};
+		7EFEE443E878286B9201B84F /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				3EE76C0C44D5C73059E59168 /* AMLLLyricsView.swift */,
+				DA790EAC30A4516F5D4D67CD /* ArtworkComponents.swift */,
+				99E0E1EB7B7E7140A7822E86 /* BrandLogo.swift */,
+				285A2864AB81BACF54A6FA69 /* CollectionDetailView.swift */,
+				37DE38C90B27E620306AE141 /* CollectionViews.swift */,
+				911B36B4E81662DD61EA10A8 /* Components.swift */,
+				799963390CCAEE06CFEA1ECA /* HomeCards.swift */,
+				969DEA79891BE4D929BF01A4 /* HomeView.swift */,
+				B83398628FE545061D8F08F8 /* ImportPlaylistSheet.swift */,
+				DA14D609DF7490A10CC8E3C2 /* LyricsView.swift */,
+				4F08FC4B7607778D9F7C9021 /* NowPlayingView.swift */,
+				BC40BABCC06EA93F34688B8B /* PlayerBarView.swift */,
+				8FBB746E67ABD377A866ED68 /* QueueView.swift */,
+				F533076E7AA3E46A4C35542D /* RootView.swift */,
+				3416C27AE6065D2F31CEF5FE /* SearchView.swift */,
+				2645DFF81B5508B8A5157477 /* SettingsView.swift */,
+				F6FF96FA8009E659041DF2E9 /* SidebarView.swift */,
+				0048E169225EDD985E59467B /* TrackRow.swift */,
+			);
+			name = Views;
+			sourceTree = "<group>";
+		};
+		22D02A9EFAC9B3FBBAEBE062 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				3FB6BD64A997C517BC11CC6E /* Info.plist */,
+				CFDBAC21689581B04CB7ABB5 /* Assets.xcassets */,
+				AD23441E89512E76F323F1F1 /* OpusIcon.png */,
+				648C27D5CF0DF1CB22FC31D1 /* amll */,
+			);
+			name = Resources;
+			sourceTree = "<group>";
+		};
+		ED2F3B048716C9DC7573911C /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				100BBC4706C38131177C443E /* CAuraCore.xcframework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		00C45FD35CB0F9C5F764F070 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				F02C9BB2FF9467330C78351B /* Opus.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		2279B14B51BE811BFF633DF5 /* opusIOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7ADE71700E9404B10E13B577 /* Build configuration list for PBXNativeTarget "opusIOS" */;
+			buildPhases = (
+				1CDF2F71A52B082132B04DFF /* Sources */,
+				CF5BDB0BEAFE176F9629192A /* Frameworks */,
+				C02F1309AF4906C92F1EAD44 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = opusIOS;
+			productName = Opus;
+			productReference = F02C9BB2FF9467330C78351B /* Opus.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		71DDF323461ED5313A0CBAC1 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2600;
+				LastUpgradeCheck = 2600;
+			};
+			buildConfigurationList = 12D04D787E90C9B967248BFD /* Build configuration list for PBXProject "opusIOS" */;
+			compatibilityVersion = "Xcode 15.0";
+			developmentRegion = zh_CN;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				zh_CN,
+				en,
+				Base,
+			);
+			mainGroup = ADCF10F76EBF2A74473E9DC4;
+			productRefGroup = 00C45FD35CB0F9C5F764F070 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				2279B14B51BE811BFF633DF5 /* opusIOS */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		C02F1309AF4906C92F1EAD44 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BCDEA934D2501353B4C4CE9F /* Assets.xcassets in Resources */,
+				712AA4524924537FAA8CC065 /* OpusIcon.png in Resources */,
+				2E124992023374A9FF940671 /* amll in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		1CDF2F71A52B082132B04DFF /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CD941551FC74840C560642D4 /* AppModel.swift in Sources */,
+				1F45E125D4BF009B448E41ED /* AppSettings.swift in Sources */,
+				2294E7250E7F03CE53123E1D /* ArtworkStore.swift in Sources */,
+				00CD0753E687DA681C97DB23 /* AudioBeatAnalyzer.swift in Sources */,
+				DC9266B4C44F35CF17FB9632 /* AuraMusicApp.swift in Sources */,
+				718ECBECAB048D021EF0FF54 /* Compat.swift in Sources */,
+				73870017A783D05C82C6C7AE /* CoreBridge.swift in Sources */,
+				FBEC82F656534DAC589990DB /* Models.swift in Sources */,
+				3F302A0FC867A1DE23232677 /* Platform.swift in Sources */,
+				B27909356135B1F02D60D288 /* PlayerEngine.swift in Sources */,
+				59ABF78B74C40AD5CC0C6F26 /* NowPlayingCenter.swift in Sources */,
+				9EBAE385430662A705F3A872 /* Theme.swift in Sources */,
+				8EE4C7274C90A1911DD0544D /* AMLLLyricsView.swift in Sources */,
+				7D2CB86B2AF0B6361DADCD40 /* ArtworkComponents.swift in Sources */,
+				F988427FFC68440EEB746B9D /* BrandLogo.swift in Sources */,
+				DFF94BAEADF00B90B0FD22E9 /* CollectionDetailView.swift in Sources */,
+				774BF74D7A6347A2E7C4A309 /* CollectionViews.swift in Sources */,
+				F6BD1D19DF3D6D98D5F306A2 /* Components.swift in Sources */,
+				734675A146208F30C8FCF9D3 /* HomeCards.swift in Sources */,
+				61F963E76B557BB000DE78F5 /* HomeView.swift in Sources */,
+				5F834E8DBD32584409BFD487 /* ImportPlaylistSheet.swift in Sources */,
+				8F6B54F38ECC2E159BAFCB3F /* LyricsView.swift in Sources */,
+				35F346E76803AFDE4DA74BA9 /* NowPlayingView.swift in Sources */,
+				526167805E0099C022D3A9CF /* PlayerBarView.swift in Sources */,
+				630C67D1179DB19E7F08ECD3 /* QueueView.swift in Sources */,
+				B35ECA993A18D3CBDF9BD8FE /* RootView.swift in Sources */,
+				3D92D1BBA6646BF7937CF2DF /* SearchView.swift in Sources */,
+				B111FA6361969E6658FC36BE /* SettingsView.swift in Sources */,
+				F669C092964EECC549C4E7F1 /* SidebarView.swift in Sources */,
+				80D01F492AD5307339BDE578 /* TrackRow.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		877A6BA951A2EA0025A2ABE8 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		959134B361DD7E21ADEA3164 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		1E0DDAF384B911BF23BC77ED /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 3;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Frameworks",
+				);
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.5.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-framework",
+					Security,
+					"-framework",
+					SystemConfiguration,
+					"-liconv",
+					"-lz",
+					"-lresolv",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.leesun.opus.ios;
+				PRODUCT_NAME = Opus;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A1EFC270D4D6011185E1BD4D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 3;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Frameworks",
+				);
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.5.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-framework",
+					Security,
+					"-framework",
+					SystemConfiguration,
+					"-liconv",
+					"-lz",
+					"-lresolv",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.leesun.opus.ios;
+				PRODUCT_NAME = Opus;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		12D04D787E90C9B967248BFD /* Build configuration list for PBXProject "opusIOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				877A6BA951A2EA0025A2ABE8 /* Debug */,
+				959134B361DD7E21ADEA3164 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		7ADE71700E9404B10E13B577 /* Build configuration list for PBXNativeTarget "opusIOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1E0DDAF384B911BF23BC77ED /* Debug */,
+				A1EFC270D4D6011185E1BD4D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 71DDF323461ED5313A0CBAC1 /* Project object */;
+}

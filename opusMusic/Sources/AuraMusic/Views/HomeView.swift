@@ -2,6 +2,17 @@ import SwiftUI
 
 struct HomeView: View {
     @Environment(AppModel.self) private var model
+#if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+#endif
+
+    private var isCompact: Bool {
+#if os(iOS)
+        horizontalSizeClass == .compact
+#else
+        false
+#endif
+    }
 
     private var greeting: String {
         let hour = Calendar.current.component(.hour, from: Date())
@@ -31,16 +42,16 @@ struct HomeView: View {
                     if let featured = model.library.playlists.first {
                         FeaturedHero(playlist: featured)
                     }
-                    if !model.library.recent.isEmpty {
+                    if !model.recent.isEmpty {
                         recentSection
                     }
                     playlistsSection
                     footerNote
                 }
             }
-            .padding(.horizontal, 34)
-            .padding(.top, 26)
-            .padding(.bottom, 130)
+            .padding(.horizontal, isCompact ? 18 : 34)
+            .padding(.top, isCompact ? 16 : 26)
+            .padding(.bottom, isCompact ? 172 : 130)
         }
     }
 
@@ -68,7 +79,7 @@ struct HomeView: View {
     private var loadingState: some View {
         VStack(alignment: .leading, spacing: 18) {
             RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .fill(Color.white.opacity(0.055))
+                .fill(Color.primary.opacity(0.06))
                 .frame(height: 264)
                 .overlay {
                     VStack(spacing: 12) {
@@ -92,9 +103,9 @@ struct HomeView: View {
                 Spacer()
             }
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 20) {
-                    ForEach(model.library.recent) { track in
-                        TrackCard(track: track, context: model.library.recent)
+                LazyHStack(alignment: .top, spacing: 20) {
+                    ForEach(model.recent) { track in
+                        TrackCard(track: track, context: model.recent)
                     }
                 }
                 .padding(.vertical, 4)
@@ -121,7 +132,9 @@ struct HomeView: View {
                 }
                 .buttonStyle(AccentPillButtonStyle(prominent: false))
             }
-            let columns = [GridItem(.adaptive(minimum: 172, maximum: 200), spacing: 22, alignment: .top)]
+            let columns = isCompact
+                ? [GridItem(.flexible(), spacing: 14, alignment: .top), GridItem(.flexible(), spacing: 14, alignment: .top)]
+                : [GridItem(.adaptive(minimum: 172, maximum: 200), spacing: 22, alignment: .top)]
             LazyVGrid(columns: columns, alignment: .leading, spacing: 26) {
                 ForEach(model.library.playlists) { playlist in
                     PlaylistCard(playlist: playlist)

@@ -14,20 +14,20 @@ struct PlayerBarView: View {
         let duration = displayDuration(track)
         return HStack(spacing: 16) {
             leftGroup(track)
-                .frame(width: 288, alignment: .leading)
+                .frame(minWidth: 180, idealWidth: 260, maxWidth: 288, alignment: .leading)
 
             centerGroup(track, duration: duration)
                 .frame(maxWidth: .infinity)
 
             rightGroup
-                .frame(width: 240, alignment: .trailing)
+                .frame(minWidth: 150, idealWidth: 220, maxWidth: 240, alignment: .trailing)
         }
         .padding(.horizontal, 18)
         .frame(height: 74)
         .glassEffect(.regular, in: .rect(cornerRadius: 24))
         .overlay(
             RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.8)
+                .strokeBorder(Color.auraStroke, lineWidth: 0.8)
                 .allowsHitTesting(false)
         )
         .shadow(color: .black.opacity(0.35), radius: 22, x: 0, y: 10)
@@ -99,7 +99,7 @@ struct PlayerBarView: View {
                         }
                     }
                     .frame(width: 38, height: 38)
-                    .glassEffect(.regular.tint(Color.white.opacity(0.06)).interactive(), in: .circle)
+                    .glassEffect(.regular.tint(Color.auraHover).interactive(), in: .circle)
                     .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -113,23 +113,7 @@ struct PlayerBarView: View {
                     model.cycleRepeat()
                 }
             }
-            HStack(spacing: 8) {
-                Text(Fmt.seconds(model.engine.itemKey == track.key ? model.engine.currentTime : 0))
-                    .font(.aura(10.5, .medium).monospacedDigit())
-                    .foregroundStyle(Color.auraSecondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.78)
-                    .frame(width: 44, alignment: .trailing)
-                Scrubber(value: model.engine.itemKey == track.key ? model.engine.currentTime : 0, duration: duration) { seconds in
-                    model.seek(to: seconds)
-                }
-                Text(Fmt.seconds(duration))
-                    .font(.aura(10.5, .medium).monospacedDigit())
-                    .foregroundStyle(Color.auraSecondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.78)
-                    .frame(width: 44, alignment: .leading)
-            }
+            PlayerBarProgressRow(track: track, duration: duration)
         }
     }
 
@@ -160,5 +144,109 @@ struct PlayerBarView: View {
             .frame(maxWidth: 96)
             .help("音量")
         }
+    }
+}
+
+/// Owns `engine.currentTime` observation so the Liquid Glass bar itself is not
+/// rebuilt on every 5 Hz playback tick.
+private struct PlayerBarProgressRow: View {
+    @Environment(AppModel.self) private var model
+    let track: Track
+    let duration: Double
+
+    var body: some View {
+        let current = model.engine.itemKey == track.key ? model.engine.currentTime : 0
+        HStack(spacing: 8) {
+            Text(Fmt.seconds(current))
+                .font(.aura(10.5, .medium).monospacedDigit())
+                .foregroundStyle(Color.auraSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.78)
+                .frame(width: 44, alignment: .trailing)
+            Scrubber(value: current, duration: duration) { seconds in
+                model.seek(to: seconds)
+            }
+            Text(Fmt.seconds(duration))
+                .font(.aura(10.5, .medium).monospacedDigit())
+                .foregroundStyle(Color.auraSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.78)
+                .frame(width: 44, alignment: .leading)
+        }
+    }
+}
+
+/// Compact floating mini player docked above the bottom tab bar on iPhone
+/// and compact iPad Split View.
+struct CompactPlayerBarView: View {
+    @Environment(AppModel.self) private var model
+    let track: Track
+    let artworkNamespace: Namespace.ID
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button {
+                withAnimation(.spring(response: 0.44, dampingFraction: 0.86)) {
+                    model.isNowPlayingPresented = true
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    ArtworkView(track: track, size: 42, cornerRadius: 9, shadow: true)
+                        .matchedGeometryEffect(id: "nowPlayingArtwork", in: artworkNamespace)
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text(track.title)
+                            .font(.aura(13.5, .semibold))
+                            .foregroundStyle(Color.auraText)
+                            .lineLimit(1)
+                        Text(track.artist.isEmpty ? track.sourceLabel : track.artist)
+                            .font(.aura(11.5))
+                            .foregroundStyle(Color.auraSecondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                model.togglePlayPause()
+            } label: {
+                Group {
+                    if model.pendingTrackKey == track.key {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .tint(Color.auraText)
+                    } else {
+                        Image(systemName: model.isPlaying(track) ? "pause.fill" : "play.fill")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(Color.auraText)
+                    }
+                }
+                .frame(width: 36, height: 36)
+                .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                model.next()
+            } label: {
+                Image(systemName: "forward.fill")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(Color.auraText.opacity(0.86))
+                    .frame(width: 34, height: 36)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 58)
+        .auraGlass(cornerRadius: 20, tint: Color.auraGlassTint)
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(Color.auraStroke, lineWidth: 0.7)
+                .allowsHitTesting(false)
+        )
+        .shadow(color: .black.opacity(0.24), radius: 14, y: 6)
     }
 }

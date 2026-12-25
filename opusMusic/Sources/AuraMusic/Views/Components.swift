@@ -1,11 +1,10 @@
-import AppKit
 import SwiftUI
 
 struct PreviewBadge: View {
     var body: some View {
         Text("试听")
             .font(.system(size: 9.5, weight: .bold))
-            .foregroundStyle(Color(red: 1.0, green: 0.82, blue: 0.45))
+            .foregroundStyle(Color.auraWarningText)
             .padding(.horizontal, 5)
             .padding(.vertical, 1.5)
             .background(Capsule(style: .continuous).fill(Color(red: 1.0, green: 0.62, blue: 0.2).opacity(0.18)))
@@ -48,7 +47,7 @@ struct TransportButton: View {
                     .shadow(color: Color.auraAccent.opacity(0.45), radius: 16, y: 7)
             }
         } else {
-            base.glassEffect(.regular.tint(hovering ? Color.white.opacity(0.08) : nil).interactive(), in: .circle)
+            base.glassEffect(.regular.tint(hovering ? Color.auraHover : nil).interactive(), in: .circle)
         }
     }
 }
@@ -80,7 +79,7 @@ struct EmptyStateView: View {
         VStack(spacing: 14) {
             ZStack {
                 Circle()
-                    .fill(Color.white.opacity(0.05))
+                    .fill(Color.primary.opacity(0.06))
                     .frame(width: 84, height: 84)
                 Image(systemName: icon)
                     .font(.system(size: 30, weight: .medium))

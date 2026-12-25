@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 enum ArtworkPalette {
@@ -46,10 +45,24 @@ struct ArtworkView: View {
     var cornerRadius: CGFloat = 10
     var shadow: Bool = false
 
-    private let store = ArtworkStore.shared
+    @AuraState private var loadedImage: PlatformImage? = nil
+    @AuraState private var loadedKey: String = ""
+
+    private var baseLoadID: String {
+        guard let track else { return "none" }
+        return "\(track.key)|\(track.artworkPath ?? "")|\(track.normalizedCoverUrl)"
+    }
 
     var body: some View {
-        let image = track.flatMap { store.image(for: $0) }
+        let px = ArtworkStore.pixelBucket(for: size)
+        let taskKey = "\(baseLoadID)|px:\(px)"
+        let image: PlatformImage? = {
+            if loadedKey == taskKey {
+                return loadedImage
+            }
+            guard let track else { return nil }
+            return ArtworkStore.shared.cachedImage(for: track, maxPixel: px)
+        }()
         ZStack {
             if let track, image == nil {
                 ArtworkPlaceholder(seed: track.title.isEmpty ? track.id : track.title, cornerRadius: cornerRadius)
@@ -57,7 +70,7 @@ struct ArtworkView: View {
                 OpusLogo(size: size, cornerRadius: cornerRadius)
             }
             if let image {
-                Image(nsImage: image)
+                Image(platformImage: image)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
                     .frame(width: size, height: size)
@@ -67,9 +80,23 @@ struct ArtworkView: View {
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .shadow(color: shadow ? Color.black.opacity(0.45) : .clear, radius: shadow ? size * 0.12 : 0, x: 0, y: shadow ? size * 0.06 : 0)
-        .task(id: track?.key ?? "none") {
-            if let track {
-                store.load(for: track)
+        .task(id: taskKey) {
+            guard let track else {
+                loadedImage = nil
+                loadedKey = taskKey
+                return
+            }
+            let store = ArtworkStore.shared
+            if let cached = store.cachedImage(for: track, maxPixel: px) {
+                loadedImage = cached
+                loadedKey = taskKey
+                return
+            }
+            loadedImage = nil
+            loadedKey = taskKey
+            let decoded = await store.image(for: track, maxPixel: px)
+            if !Task.isCancelled {
+                loadedImage = decoded
             }
         }
     }
@@ -174,13 +201,13 @@ struct Scrubber: View {
             let knob: CGFloat = dragging ? 14 : 11
             ZStack(alignment: .leading) {
                 Capsule(style: .continuous)
-                    .fill(Color.white.opacity(0.22))
+                    .fill(Color.primary.opacity(0.20))
                     .frame(width: width, height: barHeight)
                 Capsule(style: .continuous)
-                    .fill(Color.white.opacity(0.94))
+                    .fill(Color.primary.opacity(0.88))
                     .frame(width: max(0, width * fraction), height: barHeight)
                 Circle()
-                    .fill(Color.white)
+                    .fill(Color.primary)
                     .frame(width: knob, height: knob)
                     .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
                     .opacity(hovering || dragging ? 1 : 0)
@@ -261,16 +288,16 @@ struct WaveformScrubber: View {
             let width = max(geo.size.width, 1)
             let height = geo.size.height
             ZStack(alignment: .leading) {
-                WaveformBars(peaks: data, color: Color.white.opacity(0.24))
+                WaveformBars(peaks: data, color: Color.primary.opacity(0.22))
                     .frame(width: width, height: height)
-                WaveformBars(peaks: data, color: Color.white)
+                WaveformBars(peaks: data, color: Color.primary)
                     .frame(width: width, height: height)
                     .mask(alignment: .leading) {
                         Rectangle()
                             .frame(width: max(0, width * progress), height: height)
                     }
                 Circle()
-                    .fill(Color.white)
+                    .fill(Color.primary)
                     .frame(width: 7, height: 7)
                     .shadow(color: .white.opacity(0.7), radius: 6)
                     .offset(x: max(0, min(width, width * progress)) - 3.5)
