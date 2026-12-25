@@ -37,7 +37,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "2279B14B51BE811BFF633DF5"
-            BuildableName = "opus.app"
+            BuildableName = "Opus.app"
             BlueprintName = "opusIOS"
             ReferencedContainer = "container:opusIOS.xcodeproj">
          </BuildableReference>

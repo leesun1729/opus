@@ -1,0 +1,103 @@
+name: Build & Upload iOS / iPadOS Release IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "GitHub Release tag to attach the Universal iOS/iPadOS IPA to (e.g. v0.5.0)"
+        required: true
+        default: "v0.5.0"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios-ipados:
+    name: Build Universal iOS & iPadOS IPA (arm64)
+    runs-on: macos-26
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Inspect Xcode & iOS SDK toolchain
+        run: |
+          ls -d /Applications/Xcode*.app || true
+          xcodebuild -version
+          xcodebuild -showsdks
+
+      - name: Setup Rust toolchain with iOS targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+
+      - name: Build opusCore XCFramework (iOS + iPadOS)
+        run: |
+          ./scripts/build-ios.sh release
+
+      - name: Build Universal iOS & iPadOS Release app (arm64, unsigned)
+        run: |
+          xcodebuild \
+            -project opusIOS/opusIOS.xcodeproj \
+            -scheme opusIOS \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Verify app bundle and package Universal IPA
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          APP_SRC="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/Opus.app"
+          test -d "$APP_SRC"
+
+          echo "▸ Verifying built Opus.app…"
+          lipo -info "$APP_SRC/Opus"
+          plutil -p "$APP_SRC/Info.plist" | grep -E "CFBundleShortVersionString|CFBundleVersion|CFBundleIdentifier|UIDeviceFamily|UIBackgroundModes" || true
+          test -f "$APP_SRC/amll/index.html"
+          test -f "$APP_SRC/amll/amll.js"
+          test -f "$APP_SRC/OpusIcon.png"
+          test -f "$APP_SRC/Assets.car"
+
+          STAGE="$RUNNER_TEMP/ipa-stage"
+          OUT_DIR="$RUNNER_TEMP/ipa-out"
+          rm -rf "$STAGE" "$OUT_DIR"
+          mkdir -p "$STAGE/Payload" "$OUT_DIR"
+          cp -R "$APP_SRC" "$STAGE/Payload/Opus.app"
+
+          # Strip local debug symbols to keep IPA lean and clean any unsigned signature dirs
+          strip -x "$STAGE/Payload/Opus.app/Opus" || true
+          rm -rf "$STAGE/Payload/Opus.app/_CodeSignature"
+
+          IPA_NAME="opus-${TAG}-ios-ipados.ipa"
+          (cd "$STAGE" && zip -qry -9 "$OUT_DIR/$IPA_NAME" Payload)
+          unzip -tq "$OUT_DIR/$IPA_NAME"
+          (cd "$OUT_DIR" && shasum -a 256 "$IPA_NAME" > "${IPA_NAME}.sha256")
+
+          ls -lh "$OUT_DIR"
+          cat "$OUT_DIR/${IPA_NAME}.sha256"
+
+      - name: Upload IPA build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: opus-${{ inputs.tag }}-ios-ipados-ipa
+          path: ${{ runner.temp }}/ipa-out/*
+
+      - name: Upload Universal iOS & iPadOS IPA to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="$RUNNER_TEMP/ipa-out"
+          IPA_NAME="opus-${TAG}-ios-ipados.ipa"
+          gh release upload "$TAG" \
+            "$OUT_DIR/$IPA_NAME" \
+            "$OUT_DIR/${IPA_NAME}.sha256" \
+            --clobber
+          gh release view "$TAG" --json assets --jq '.assets[] | "\(.name)\t\(.size)"'
