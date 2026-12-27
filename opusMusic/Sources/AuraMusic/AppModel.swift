@@ -8,59 +8,26 @@ final class AppModel {
     enum Destination: Hashable {
         case home
         case search
+        case recentlyAdded
+        case artists
+        case artist(String)
+        case albums
+        case album(String, String)
+        case songs
+        case allPlaylists
         case favorites
         case recent
+        case dailyMix
+        case radarMix
         case playlist(String)
+        case remotePlaylist(RemotePlaylistSummary)
         case settings
     }
 
     enum SearchPlatform: String, CaseIterable, Identifiable {
-        case bilibili
-        case netease
-        case qq
-        case kugou
-        case kuwo
-        case migu
+        case all
 
         var id: String { rawValue }
-
-        /// Compact label used in the segmented platform picker.
-        var title: String {
-            switch self {
-            case .bilibili: return "Bilibili"
-            case .netease: return "网易云"
-            case .qq: return "QQ"
-            case .kugou: return "酷狗"
-            case .kuwo: return "酷我"
-            case .migu: return "咪咕"
-            }
-        }
-
-        var fullName: String {
-            switch self {
-            case .bilibili: return "Bilibili"
-            case .netease: return "网易云音乐"
-            case .qq: return "QQ音乐"
-            case .kugou: return "酷狗音乐"
-            case .kuwo: return "酷我音乐"
-            case .migu: return "咪咕音乐"
-            }
-        }
-
-        var symbol: String {
-            switch self {
-            case .bilibili: return "play.tv.fill"
-            case .netease: return "music.note.list"
-            case .qq: return "music.note"
-            case .kugou: return "music.quarternote.3"
-            case .kuwo: return "waveform"
-            case .migu: return "dot.radiowaves.left.and.right"
-            }
-        }
-
-        var placeholder: String {
-            self == .bilibili ? "搜索歌曲、歌手、MV…" : "搜索\(fullName)曲库…"
-        }
     }
 
     struct ToastMessage: Identifiable, Equatable {
@@ -100,7 +67,10 @@ final class AppModel {
     // Navigation & library
     var destination: Destination = .home
     var library = LibraryState() {
-        didSet { rebuildPlaylistTrackIndex() }
+        didSet {
+            rebuildPlaylistTrackIndex()
+            invalidateDerivedCollections()
+        }
     }
     /// Kept separate from `library` so `recordPlay` and favorite toggles do not
     /// invalidate playlist/sidebar views, and never clobber concurrent edits.
@@ -110,10 +80,18 @@ final class AppModel {
             // index instead of scanning the whole favorites array per row.
             let next = Set(favorites.map(\.key))
             if next != favoriteKeys { favoriteKeys = next }
+            invalidateDerivedCollections()
         }
     }
-    var recent: [Track] = []
+    var recent: [Track] = [] {
+        didSet { invalidateDerivedCollections() }
+    }
     private var favoriteKeys: Set<String> = []
+    /// Single observed generation counter for memoized derived library views.
+    private var derivedLibraryVersion: Int = 0
+    @ObservationIgnored private var cachedAllLibraryTracks: [Track]?
+    @ObservationIgnored private var cachedDerivedAlbums: [AlbumSummary]?
+    @ObservationIgnored private var cachedDerivedArtists: [ArtistSummary]?
     /// O(1) playlist membership lookup keyed by playlist ID so `PlaylistCard`
     /// never linearly scans large playlists on HomeView redraws.
     @ObservationIgnored private var playlistTrackKeys: [String: Set<String>] = [:]
@@ -143,15 +121,27 @@ final class AppModel {
     var isImportPresented = false
     var isQueuePresented = false
     var isNowPlayingPresented = false
+    var isAccountSheetPresented = false
     var isFullScreen = false
     var toast: ToastMessage?
+    var navigationHistory: [Destination] = []
+
+    // Accounts & Discovery
+    var accounts = AccountsState()
+    var discovery = DiscoveryFeed.empty {
+        didSet { invalidateDerivedCollections() }
+    }
+    var isLoadingDiscovery = false
+    var remotePlaylistCache: [String: RemotePlaylistDetail] = [:]
+    var loadingRemotePlaylistKeys: Set<String> = []
+    var remotePlaylistErrors: [String: String] = [:]
 
     // Cache
     var cacheStats: CacheStats?
     var isClearingCache = false
 
-    // Search
-    var searchPlatform: SearchPlatform = .bilibili
+    // Search (unified aggregated search; prefers high audio quality + AMLL synced lyrics)
+    var searchPlatform: SearchPlatform = .all
     var searchQuery: String = ""
     var submittedQuery: String = ""
     var searchResults: [Track] = []
@@ -163,6 +153,7 @@ final class AppModel {
 
     init() {
         engine.volume = min(1, max(0, settings.playbackVolume))
+        syncCrossfadeSettings()
         engine.onVolumeChanged = { [weak self] value in
             guard let self else { return }
             let clamped = min(1, max(0, value))
@@ -171,6 +162,7 @@ final class AppModel {
             }
         }
         engine.onTrackEnded = { [weak self] in self?.trackDidEnd() }
+        engine.onCrossfadeNeeded = { [weak self] in self?.beginAutomaticCrossfade() }
         engine.onReadyToPlay = { [weak self] in
             guard let self else { return }
             self.resetAutoSkip()
@@ -194,16 +186,31 @@ final class AppModel {
         np.onNext = { [weak self] in self?.next() }
         np.onPrevious = { [weak self] in self?.previous() }
         np.onSeek = { [weak self] time in self?.seek(to: time) }
+        np.onToggleFavorite = { [weak self] in
+            guard let self, let track = self.currentTrack else { return }
+            self.toggleFavorite(track)
+        }
+        np.onToggleShuffle = { [weak self] in self?.toggleShuffle() }
+        np.onCycleRepeat = { [weak self] in self?.cycleRepeat() }
 
         if case .success(let state) = bridge.libraryState() {
             library = state
             favorites = state.favorites
             recent = state.recent
         }
+        if case .success(let acct) = bridge.accountsState() {
+            accounts = acct
+        }
         rebuildPlaylistTrackIndex()
         favoriteKeys = Set(favorites.map(\.key))
         if case .success(let q) = bridge.queueState() {
             queue = q
+            // Ensure shuffle and repeat/loop modes are never simultaneously active.
+            if queue.shuffle && queue.repeatMode != "off",
+               case .success(let normalized) = bridge.queueSetRepeat("off")
+            {
+                queue = normalized
+            }
         }
         refreshCacheStats()
         if let current = queue.current {
@@ -233,11 +240,292 @@ final class AppModel {
         let showSkeleton = library.playlists.isEmpty
         isBootstrapping = showSkeleton
         let epochAtStart = libraryMutationEpoch
-        let result = await runDetached { CoreBridge.shared.bootstrap() }
+        async let bootstrapTask = runDetached { CoreBridge.shared.bootstrap() }
+        async let discoveryTask = runDetached { CoreBridge.shared.discoverHome() }
+
+        let result = await bootstrapTask
         if case .success(let state) = result {
             applyFullLibrary(state, mergeOnlyIfMutatedSince: epochAtStart)
         }
         isBootstrapping = false
+
+        isLoadingDiscovery = true
+        if case .success(let feed) = await discoveryTask {
+            discovery = feed
+        }
+        if case .success(let acct) = await runDetached({ CoreBridge.shared.accountsState() }) {
+            accounts = acct
+        }
+        isLoadingDiscovery = false
+    }
+
+    // MARK: - Navigation & Discovery Helpers
+
+    func navigate(to next: Destination, recordHistory: Bool = true) {
+        guard destination != next else { return }
+        if recordHistory {
+            navigationHistory.append(destination)
+            if navigationHistory.count > 24 {
+                navigationHistory.removeFirst(navigationHistory.count - 24)
+            }
+        }
+        withAnimation(.easeInOut(duration: 0.18)) {
+            destination = next
+        }
+        if case .remotePlaylist(let summary) = next {
+            loadRemotePlaylistIfNeeded(summary)
+        }
+    }
+
+    func navigateBack() {
+        guard let previous = navigationHistory.popLast() else { return }
+        withAnimation(.easeInOut(duration: 0.18)) {
+            destination = previous
+        }
+    }
+
+    var canNavigateBack: Bool {
+        !navigationHistory.isEmpty
+    }
+
+    func refreshDiscovery(showFeedback: Bool = false) {
+        guard !isLoadingDiscovery else { return }
+        isLoadingDiscovery = true
+        Task {
+            let result = await runDetached { CoreBridge.shared.discoverHome() }
+            if case .success(let feed) = result {
+                discovery = feed
+            }
+            if case .success(let acct) = await runDetached({ CoreBridge.shared.accountsState() }) {
+                accounts = acct
+            }
+            isLoadingDiscovery = false
+            if showFeedback {
+                showToast("已刷新推荐与账号歌单", icon: "sparkles")
+            }
+        }
+    }
+
+    func createAccountQR(platform: String) async -> Result<QrLoginStart, CoreError> {
+        await runDetached { CoreBridge.shared.accountQrCreate(platform: platform) }
+    }
+
+    func pollAccountQR(platform: String, key: String) async -> Result<QrLoginPoll, CoreError> {
+        let result = await runDetached { CoreBridge.shared.accountQrPoll(platform: platform, key: key) }
+        if case .success(let poll) = result, poll.status == "authorized" {
+            await syncAfterAccountChange(
+                message: "已登录\(platform == "netease" ? "网易云音乐" : "酷狗音乐")：\(poll.profile?.nickname ?? "")"
+            )
+        }
+        return result
+    }
+
+    func loginAccountCookie(platform: String, rawCookie: String) async -> Result<AccountProfile, CoreError> {
+        let result = await runDetached { CoreBridge.shared.accountLoginCookie(platform: platform, rawCookie: rawCookie) }
+        if case .success(let profile) = result {
+            await syncAfterAccountChange(message: "已登录\(profile.platformTitle)：\(profile.nickname)")
+        }
+        return result
+    }
+
+    func logoutAccount(platform: String) {
+        Task {
+            let result = await runDetached { CoreBridge.shared.accountLogout(platform: platform) }
+            if case .success(let state) = result {
+                accounts = state
+                remotePlaylistCache = remotePlaylistCache.filter { !$0.key.hasPrefix("\(platform):") }
+                showToast("已退出\(platform == "netease" ? "网易云音乐" : "酷狗音乐")", icon: "person.crop.circle.badge.xmark")
+                refreshDiscovery()
+            }
+        }
+    }
+
+    func refreshAccountProfile(platform: String) {
+        Task {
+            let result = await runDetached { CoreBridge.shared.accountRefresh(platform: platform) }
+            switch result {
+            case .success(let profile):
+                if platform == "netease" {
+                    accounts.netease = profile
+                } else if platform == "kugou" {
+                    accounts.kugou = profile
+                }
+                refreshDiscovery(showFeedback: true)
+            case .failure(let err):
+                showToast(err.message, icon: "exclamationmark.triangle.fill")
+            }
+        }
+    }
+
+    private func syncAfterAccountChange(message: String) async {
+        if case .success(let state) = await runDetached({ CoreBridge.shared.accountsState() }) {
+            accounts = state
+        }
+        showToast(message, icon: "checkmark.circle.fill")
+        refreshDiscovery()
+    }
+
+    func loadRemotePlaylistIfNeeded(_ summary: RemotePlaylistSummary, force: Bool = false) {
+        let key = summary.routeKey
+        if !force, remotePlaylistCache[key] != nil { return }
+        if loadingRemotePlaylistKeys.contains(key) { return }
+        loadingRemotePlaylistKeys.insert(key)
+        remotePlaylistErrors.removeValue(forKey: key)
+        Task {
+            let result = await runDetached {
+                CoreBridge.shared.fetchRemotePlaylist(source: summary.source, playlistId: summary.id)
+            }
+            loadingRemotePlaylistKeys.remove(key)
+            switch result {
+            case .success(let detail):
+                var merged = detail
+                if merged.playlist.name == "酷狗歌单" || merged.playlist.name.isEmpty {
+                    merged.playlist.name = summary.name
+                }
+                if merged.playlist.coverUrl.isEmpty {
+                    merged.playlist.coverUrl = summary.coverUrl
+                }
+                if merged.playlist.creator.isEmpty {
+                    merged.playlist.creator = summary.creator
+                }
+                if merged.playlist.description.isEmpty {
+                    merged.playlist.description = summary.description
+                }
+                remotePlaylistCache[key] = merged
+            case .failure(let err):
+                remotePlaylistErrors[key] = err.message
+            }
+        }
+    }
+
+    func saveRemotePlaylistToLibrary(_ summary: RemotePlaylistSummary, tracks: [Track]) {
+        guard !tracks.isEmpty else {
+            showToast("歌单暂无可保存的曲目", icon: "exclamationmark.triangle")
+            return
+        }
+        let name = summary.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            let created = await runDetached { CoreBridge.shared.createPlaylist(name: name.isEmpty ? "精选歌单" : name) }
+            guard case .success(let playlist) = created else {
+                showToast("保存到资料库失败", icon: "exclamationmark.triangle.fill")
+                return
+            }
+            let added = await runDetached { CoreBridge.shared.addTracks(playlistId: playlist.id, tracks: tracks) }
+            if case .success(let updated) = added {
+                libraryMutationEpoch += 1
+                library.playlists.append(updated)
+                showToast("已将「\(updated.name)」加入资料库", icon: "checkmark.circle.fill")
+            }
+        }
+    }
+
+    // MARK: - Derived Library Collections (Memoized Songs / Artists / Albums)
+
+    private func invalidateDerivedCollections() {
+        cachedAllLibraryTracks = nil
+        cachedDerivedAlbums = nil
+        cachedDerivedArtists = nil
+        derivedLibraryVersion &+= 1
+    }
+
+    var allLibraryTracks: [Track] {
+        _ = derivedLibraryVersion
+        if let cached = cachedAllLibraryTracks {
+            return cached
+        }
+        var seen = Set<String>()
+        var result: [Track] = []
+        let sources: [[Track]] = [
+            favorites,
+            library.playlists.flatMap(\.tracks),
+            recent,
+            discovery.dailySongs,
+            discovery.recommendedSongs,
+        ]
+        for group in sources {
+            for track in group where seen.insert(track.key).inserted {
+                result.append(track)
+            }
+        }
+        cachedAllLibraryTracks = result
+        return result
+    }
+
+    var derivedAlbums: [AlbumSummary] {
+        _ = derivedLibraryVersion
+        if let cached = cachedDerivedAlbums {
+            return cached
+        }
+        var buckets: [String: (name: String, artist: String, cover: String, tracks: [Track])] = [:]
+        var order: [String] = []
+        for track in allLibraryTracks {
+            let albumName = track.album.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !albumName.isEmpty else { continue }
+            let artistName = track.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = "\(albumName.lowercased())::\(artistName.lowercased())"
+            if buckets[key] == nil {
+                order.append(key)
+                buckets[key] = (albumName, artistName.isEmpty ? "未知艺人" : artistName, track.normalizedCoverUrl, [track])
+            } else {
+                buckets[key]?.tracks.append(track)
+                if buckets[key]?.cover.isEmpty == true, !track.normalizedCoverUrl.isEmpty {
+                    buckets[key]?.cover = track.normalizedCoverUrl
+                }
+            }
+        }
+        let built = order.compactMap { key -> AlbumSummary? in
+            guard let b = buckets[key] else { return nil }
+            return AlbumSummary(name: b.name, artist: b.artist, coverUrl: b.cover, tracks: b.tracks)
+        }
+        cachedDerivedAlbums = built
+        return built
+    }
+
+    var derivedArtists: [ArtistSummary] {
+        _ = derivedLibraryVersion
+        if let cached = cachedDerivedArtists {
+            return cached
+        }
+        var buckets: [String: (name: String, cover: String, tracks: [Track])] = [:]
+        var order: [String] = []
+        for track in allLibraryTracks {
+            let rawArtist = track.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !rawArtist.isEmpty else { continue }
+            let primary = rawArtist
+                .components(separatedBy: CharacterSet(charactersIn: "/、,&"))
+                .first?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? rawArtist
+            guard !primary.isEmpty else { continue }
+            let key = primary.lowercased()
+            if buckets[key] == nil {
+                order.append(key)
+                buckets[key] = (primary, track.normalizedCoverUrl, [track])
+            } else {
+                buckets[key]?.tracks.append(track)
+                if buckets[key]?.cover.isEmpty == true, !track.normalizedCoverUrl.isEmpty {
+                    buckets[key]?.cover = track.normalizedCoverUrl
+                }
+            }
+        }
+        let albumsByArtist = Dictionary(grouping: derivedAlbums) { album in
+            album.artist
+                .components(separatedBy: CharacterSet(charactersIn: "/、,&"))
+                .first?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased() ?? ""
+        }
+        let built = order.compactMap { key -> ArtistSummary? in
+            guard let b = buckets[key] else { return nil }
+            return ArtistSummary(
+                name: b.name,
+                coverUrl: b.cover,
+                tracks: b.tracks,
+                albums: albumsByArtist[key] ?? []
+            )
+        }
+        .sorted { $0.tracks.count > $1.tracks.count }
+        cachedDerivedArtists = built
+        return built
     }
 
     // MARK: - Derived state
@@ -385,16 +673,20 @@ final class AppModel {
         let target = bestTrack(for: upcoming)
         prefetchKey = key
         prefetchTask = Task { [weak self] in
-            let _ = await Task.detached(priority: .utility) {
-                CoreBridge.shared.resolve(target)
-            }.value
+            // Warm both upcoming audio and upcoming lyrics in parallel so track
+            // transitions (manual or crossfade) hit disk cache instantaneously.
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask(priority: .utility) {
+                    _ = CoreBridge.shared.resolve(target)
+                }
+                group.addTask(priority: .utility) {
+                    _ = CoreBridge.shared.fetchLyrics(target)
+                }
+            }
             guard let self else { return }
-            // Remember failures too so a bad source does not retry in a loop;
-            // an explicit play can still resolve it again.
             self.prefetchDoneKeys.insert(key)
             self.prefetchKey = nil
             self.prefetchTask = nil
-            // Queue edits may have changed the upcoming track while we worked.
             self.prefetchUpcoming()
         }
     }
@@ -420,10 +712,19 @@ final class AppModel {
     func shufflePlay(_ tracks: [Track], startingAt index: Int? = nil) {
         guard !tracks.isEmpty else { return }
         let start = index ?? Int.random(in: 0..<tracks.count)
+        if queue.repeatMode != "off", case .success(let q0) = bridge.queueSetRepeat("off") {
+            queue = q0
+        }
         if !queue.shuffle, case .success(let q) = bridge.queueSetShuffle(true) {
             queue = q
         }
         playContext(tracks, startingAt: start)
+        syncNowPlayingCommandStates()
+    }
+
+    func syncCrossfadeSettings() {
+        engine.crossfadeEnabled = settings.crossfadeEnabled
+        engine.crossfadeSeconds = settings.crossfadeDuration
     }
 
     func play(_ track: Track, in context: [Track]? = nil) {
@@ -447,7 +748,8 @@ final class AppModel {
     func startCurrent(
         autoplay: Bool,
         skipDirection: SkipDirection = .forward,
-        preserveSkipState: Bool = false
+        preserveSkipState: Bool = false,
+        crossfadeOverlap: Double? = nil
     ) {
         guard let track = queue.current else { return }
         if !preserveSkipState {
@@ -456,6 +758,11 @@ final class AppModel {
         if autoplay {
             wantsPlayback = true
         }
+        let requestedOverlap: Double = {
+            if let explicit = crossfadeOverlap { return explicit }
+            guard settings.crossfadeEnabled, autoplay, engine.isPlaying else { return 0 }
+            return min(1.4, settings.crossfadeDuration * 0.35)
+        }()
         let currentSlotIndex = queue.currentIndex
         let token = UUID()
         loadToken = token
@@ -488,10 +795,17 @@ final class AppModel {
                     url: localURL,
                     key: track.key,
                     autoplay: shouldPlay,
-                    durationHint: durationSec
+                    durationHint: durationSec,
+                    crossfadeOverlap: requestedOverlap
                 )
                 self.pushNowPlaying(track: playable, elapsed: 0, playing: shouldPlay)
                 self.recordPlay(playable)
+                if !self.isLoadingLyrics,
+                   (self.lyrics?.lines.isEmpty ?? true),
+                   (playable.title != target.title || playable.artist != target.artist || (target.durationMs <= 0 && playable.durationMs > 0))
+                {
+                    self.loadLyrics(for: playable)
+                }
                 self.prefetchDoneKeys.remove(track.key)
                 self.prefetchUpcoming()
                 if response.preview {
@@ -586,11 +900,11 @@ final class AppModel {
         }
 
         if queue.total <= 1 {
-            stopAfterFailure(toastText: "「\(failedTrack.title)」暂无可用音源")
+            stopAfterFailure(toastText: "「\(failedTrack.title)」暂无法播放")
             return
         }
         if autoSkipCount >= Self.maxConsecutiveAutoSkips {
-            stopAfterFailure(toastText: "连续 \(autoSkipCount) 首曲目暂无音源，已暂停播放")
+            stopAfterFailure(toastText: "连续 \(autoSkipCount) 首曲目无法播放，已暂停")
             return
         }
 
@@ -603,20 +917,20 @@ final class AppModel {
         }
 
         guard case .success(let nextQueue) = stepResult else {
-            stopAfterFailure(toastText: "「\(failedTrack.title)」暂无可用音源")
+            stopAfterFailure(toastText: "「\(failedTrack.title)」暂无法播放")
             return
         }
 
         if direction == .forward && nextQueue.atEnd {
             let text = autoSkipCount > 1
-                ? "已跳过 \(autoSkipCount) 首无音源曲目，队列已播放完毕"
-                : "「\(failedTrack.title)」暂无音源，已到达队列末尾"
+                ? "已跳过 \(autoSkipCount) 首不可播曲目，队列已播放完毕"
+                : "「\(failedTrack.title)」暂无法播放，已到达队列末尾"
             stopAfterFailure(toastText: text)
             return
         }
 
         guard let nextTrack = nextQueue.current else {
-            stopAfterFailure(toastText: "「\(failedTrack.title)」暂无可用音源")
+            stopAfterFailure(toastText: "「\(failedTrack.title)」暂无法播放")
             return
         }
 
@@ -625,9 +939,9 @@ final class AppModel {
             queue = nextQueue
             let text: String
             if direction == .backward && nextSlot.index == failedIndex {
-                text = "「\(failedTrack.title)」暂无音源，已到达队列开头"
+                text = "「\(failedTrack.title)」暂无法播放，已到达队列开头"
             } else {
-                text = "队列中所有曲目均暂无可用音源"
+                text = "队列中所有曲目均暂无法播放"
             }
             stopAfterFailure(toastText: text)
             return
@@ -636,7 +950,7 @@ final class AppModel {
         engine.stop()
         queue = nextQueue
         let arrowText = direction == .backward ? "上一首" : "下一首"
-        showToast("「\(failedTrack.title)」暂无音源，已自动跳到\(arrowText)", icon: "forward.end.fill")
+        showToast("「\(failedTrack.title)」暂无法播放，已自动跳到\(arrowText)", icon: "forward.end.fill")
         startCurrent(autoplay: true, skipDirection: direction, preserveSkipState: true)
     }
 
@@ -729,6 +1043,27 @@ final class AppModel {
         }
     }
 
+    private func beginAutomaticCrossfade() {
+        guard settings.crossfadeEnabled, !isResolving, engine.itemKey == queue.current?.key else { return }
+        guard queue.repeatMode != "one" else { return }
+        guard case .success(let q) = bridge.queueNext(ended: true) else { return }
+        if q.atEnd {
+            if queue.shuffle && queue.total > 1 {
+                let nextIdx = Int.random(in: 0..<queue.tracks.count)
+                if case .success(let wrapped) = bridge.queuePlay(tracks: queue.tracks, startIndex: nextIdx) {
+                    queue = wrapped
+                    startCurrent(autoplay: true, skipDirection: .forward, crossfadeOverlap: settings.crossfadeDuration)
+                }
+            }
+            return
+        }
+        let changed = q.currentIndex != queue.currentIndex || q.current?.key != queue.current?.key
+        queue = q
+        if changed {
+            startCurrent(autoplay: true, skipDirection: .forward, crossfadeOverlap: settings.crossfadeDuration)
+        }
+    }
+
     private func trackDidEnd() {
         guard !isResolving, engine.itemKey == queue.current?.key else { return }
         if queue.repeatMode == "one" {
@@ -741,6 +1076,14 @@ final class AppModel {
         }
         guard case .success(let q) = bridge.queueNext(ended: true) else { return }
         if q.atEnd {
+            if queue.shuffle && queue.total > 1 {
+                let nextIdx = Int.random(in: 0..<queue.tracks.count)
+                if case .success(let wrapped) = bridge.queuePlay(tracks: queue.tracks, startIndex: nextIdx) {
+                    queue = wrapped
+                    startCurrent(autoplay: true, skipDirection: .forward, crossfadeOverlap: 0)
+                    return
+                }
+            }
             wantsPlayback = false
             queue = q
             if let current = currentTrack {
@@ -751,7 +1094,7 @@ final class AppModel {
         let changed = q.currentIndex != queue.currentIndex || q.current?.key != queue.current?.key
         queue = q
         if changed {
-            startCurrent(autoplay: true, skipDirection: .forward)
+            startCurrent(autoplay: true, skipDirection: .forward, crossfadeOverlap: 0)
         } else {
             wantsPlayback = true
             engine.replay()
@@ -809,7 +1152,12 @@ final class AppModel {
             duration: duration,
             elapsed: elapsed,
             isPlaying: playing,
-            artwork: cached
+            artwork: cached,
+            isFavorite: isFavorite(track),
+            shuffle: queue.shuffle,
+            repeatMode: queue.repeatMode,
+            queueIndex: queue.currentIndex,
+            queueCount: queue.total
         )
         guard cached == nil else { return }
         Task { [weak self] in
@@ -823,10 +1171,24 @@ final class AppModel {
                     duration: dur,
                     elapsed: self.engine.currentTime,
                     isPlaying: self.engine.isPlaying,
-                    artwork: image
+                    artwork: image,
+                    isFavorite: self.isFavorite(track),
+                    shuffle: self.queue.shuffle,
+                    repeatMode: self.queue.repeatMode,
+                    queueIndex: self.queue.currentIndex,
+                    queueCount: self.queue.total
                 )
             }
         }
+    }
+
+    func syncNowPlayingCommandStates() {
+        let fav = currentTrack.map { isFavorite($0) } ?? false
+        NowPlayingCenter.shared.updateCommandStates(
+            isFavorite: fav,
+            shuffle: queue.shuffle,
+            repeatMode: queue.repeatMode
+        )
     }
 
     // MARK: - Queue editing
@@ -896,9 +1258,18 @@ final class AppModel {
 
     func toggleShuffle() {
         let newValue = !queue.shuffle
+        if newValue && queue.repeatMode != "off",
+           case .success(let cleared) = bridge.queueSetRepeat("off")
+        {
+            queue = cleared
+        }
         guard case .success(let q) = bridge.queueSetShuffle(newValue) else { return }
         queue = q
-        showToast(newValue ? "随机播放已开启" : "随机播放已关闭", icon: "shuffle")
+        syncNowPlayingCommandStates()
+        showToast(
+            newValue ? settings.t("随机播放已开启", "Shuffle On") : settings.t("随机播放已关闭", "Shuffle Off"),
+            icon: "shuffle"
+        )
         prefetchUpcoming()
     }
 
@@ -909,13 +1280,20 @@ final class AppModel {
         case "all": nextMode = "one"
         default: nextMode = "off"
         }
+        // Keep Shuffle and Sequential/Repeat modes mutually exclusive.
+        if nextMode != "off" && queue.shuffle,
+           case .success(let unshuffled) = bridge.queueSetShuffle(false)
+        {
+            queue = unshuffled
+        }
         guard case .success(let q) = bridge.queueSetRepeat(nextMode) else { return }
         queue = q
+        syncNowPlayingCommandStates()
         let label: String
         switch nextMode {
-        case "all": label = "列表循环"
-        case "one": label = "单曲循环"
-        default: label = "重复播放已关闭"
+        case "all": label = settings.t("列表循环", "Repeat All")
+        case "one": label = settings.t("单曲循环", "Repeat One")
+        default: label = settings.t("顺序播放", "Repeat Off")
         }
         showToast(label, icon: nextMode == "one" ? "repeat.1" : "repeat")
     }
@@ -981,7 +1359,11 @@ final class AppModel {
         switch bridge.toggleFavorite(t) {
         case .success(let res):
             favorites = res.favorites
-            showToast(wasFavorite ? "已取消收藏" : "已添加到收藏", icon: wasFavorite ? "heart" : "heart.fill")
+            syncNowPlayingCommandStates()
+            showToast(
+                wasFavorite ? settings.t("已取消喜爱", "Removed from Favorites") : settings.t("已添加到喜爱", "Added to Favorites"),
+                icon: wasFavorite ? "star" : "star.fill"
+            )
         case .failure(let error):
             showToast(error.message, icon: "exclamationmark.triangle.fill")
         }
@@ -1080,7 +1462,6 @@ final class AppModel {
         guard !q.isEmpty else { return }
         searchGeneration += 1
         let generation = searchGeneration
-        let platform = searchPlatform
         submittedQuery = q
         isSearching = true
         searchError = nil
@@ -1089,7 +1470,7 @@ final class AppModel {
         Task { [weak self] in
             guard let self else { return }
             let result = await self.runDetached {
-                CoreBridge.shared.search(source: platform.rawValue, query: q, limit: 24)
+                CoreBridge.shared.search(source: "all", query: q, limit: 24)
             }
             guard generation == self.searchGeneration else { return }
             self.isSearching = false

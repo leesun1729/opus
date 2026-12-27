@@ -11,7 +11,7 @@ use crate::http::{
     browser_json_headers, build_client, header_map, parse_clock_ms, strip_html, val_i64, val_str, UA_WEB,
 };
 use crate::metadata::probe_bytes_duration_ms;
-use crate::model::{normalize_url, Track};
+use crate::model::{fold_styled_ascii, has_hires_or_lossless_tag, normalize_url, Track};
 
 const WBI_TAB: [usize; 64] = [
     46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49, 33, 9, 42, 19, 29, 28,
@@ -514,6 +514,53 @@ impl Bilibili {
             }
         }
         Err(last_err)
+    }
+
+    /// Download and verify a specific Bilibili video (e.g. a Hi-Res / 无损
+    /// upload already matched during aggregated search) directly without an
+    /// extra search round-trip.
+    pub fn resolve_direct_fallback(
+        &self,
+        bvid: &str,
+        target: &Track,
+        budget: Duration,
+    ) -> Result<FallbackAudio, String> {
+        let deadline = Instant::now() + budget;
+        let stream = self.resolve_stream(bvid)?;
+        if stream.duration_ms > 0 && !duration_acceptable(target.duration_ms, stream.duration_ms) {
+            return Err(format!("候选音频时长不匹配（{}s）", stream.duration_ms / 1000));
+        }
+        let download_budget = deadline.saturating_duration_since(Instant::now());
+        if download_budget < Duration::from_secs(2) {
+            return Err("音频下载超时".into());
+        }
+        let bytes = self.download_bounded(&stream.url, &stream.backups, &stream.referer, download_budget)?;
+        let ext = sniff_audio_ext(&bytes).to_string();
+        let probed_ms = probe_bytes_duration_ms(&bytes, &ext).unwrap_or(0);
+        if probed_ms > 0 {
+            if !duration_acceptable(target.duration_ms, probed_ms)
+                || (target.duration_ms >= 100_000 && probed_ms <= 60_000)
+            {
+                return Err(format!("下载音频时长异常（{}s）", probed_ms / 1000));
+            }
+        }
+        let duration_ms = if probed_ms > 0 {
+            probed_ms
+        } else if stream.duration_ms > 0 {
+            stream.duration_ms
+        } else {
+            target.duration_ms
+        };
+        let bitrate = stream.bitrate.map(|b| if b > 0 && b < 10_000 { b * 1000 } else { b });
+        Ok(FallbackAudio {
+            bytes,
+            ext,
+            duration_ms,
+            quality: stream.quality,
+            bitrate,
+            matched_bvid: bvid.to_string(),
+            matched_title: stream.info.title,
+        })
     }
 
     /// Search Bilibili for a matching full-length audio upload when primary
@@ -1171,7 +1218,7 @@ pub fn rank_fallback_candidates(
         if !duration_acceptable(target.duration_ms, cand.duration_ms) {
             continue;
         }
-        let cand_title_clean = collapse_spaces(&cand.title);
+        let cand_title_clean = collapse_spaces(&fold_styled_ascii(&cand.title));
         let cand_title_lower = cand_title_clean.to_lowercase();
         let cand_author_lower = collapse_spaces(&cand.artist).to_lowercase();
 
@@ -1261,7 +1308,9 @@ pub fn rank_fallback_candidates(
             }
         }
 
-        if QUALITY_KEYWORDS.iter().any(|kw| cand_title_lower.contains(kw)) {
+        if has_hires_or_lossless_tag(&cand.title) {
+            score += 14;
+        } else if QUALITY_KEYWORDS.iter().any(|kw| cand_title_lower.contains(kw)) {
             score += 4;
         }
         if is_music_zone {

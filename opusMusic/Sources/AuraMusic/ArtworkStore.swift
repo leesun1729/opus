@@ -79,6 +79,37 @@ final class ArtworkStore {
         cache.object(forKey: storageKey(for: track, maxPixel: maxPixel) as NSString)
     }
 
+    func cachedImage(forURL url: String, maxPixel: Int) -> PlatformImage? {
+        guard !url.isEmpty else { return nil }
+        return cache.object(forKey: "url:\(url)|px:\(maxPixel)" as NSString)
+    }
+
+    func image(forURL url: String, maxPixel: Int) async -> PlatformImage? {
+        guard !url.isEmpty else { return nil }
+        let urlKey = "url:\(url)"
+        let key = "\(urlKey)|px:\(maxPixel)"
+        if let cached = cache.object(forKey: key as NSString) {
+            return cached
+        }
+        if let existing = inflight[key] {
+            return await existing.value
+        }
+        let task = Task { [weak self] () -> PlatformImage? in
+            guard let self else { return nil }
+            return await self.loadDecoded(
+                storageKey: key,
+                artworkPath: "",
+                remote: url,
+                urlKey: urlKey,
+                maxPixel: maxPixel
+            )
+        }
+        inflight[key] = task
+        let result = await task.value
+        inflight[key] = nil
+        return result
+    }
+
     func cachedBlurredBackdrop(for track: Track) -> PlatformImage? {
         backdropCache.object(forKey: Self.cacheKey(for: track) as NSString)
     }

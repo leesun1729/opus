@@ -36,13 +36,7 @@ struct PlaylistView: View {
 
     private func eyebrow(for playlist: Playlist) -> String {
         switch playlist.source {
-        case "bilibili": return "Bilibili 歌单"
-        case "netease": return "网易云音乐歌单"
-        case "qq": return "QQ音乐歌单"
-        case "kugou": return "酷狗音乐歌单"
-        case "kuwo": return "酷我音乐歌单"
-        case "migu": return "咪咕音乐歌单"
-        case "json": return "导入歌单"
+        case "json", "m3u", "m3u8": return "导入歌单"
         default: return "我的歌单"
         }
     }
@@ -50,38 +44,40 @@ struct PlaylistView: View {
 
 struct FavoritesView: View {
     @Environment(AppModel.self) private var model
+    @Environment(AppSettings.self) private var settings
 
     var body: some View {
         let tracks = model.favorites
         let total = tracks.reduce(0) { $0 + max(0, $1.durationMs) }
         CollectionDetailView(
-            eyebrow: "我的音乐",
-            title: "我的收藏",
-            meta: "\(tracks.count) 首歌曲 · \(Fmt.totalDuration(total))",
+            eyebrow: settings.t("资料库", "LIBRARY"),
+            title: settings.t("喜爱歌曲", "Favorites"),
+            meta: settings.t("\(tracks.count) 首歌曲 · \(Fmt.totalDuration(total))", "\(tracks.count) songs · \(Fmt.totalDuration(total))"),
             tracks: tracks,
-            emptyTitle: "还没有收藏歌曲",
-            emptyMessage: "点击歌曲右侧的爱心，或在右键菜单里选择「添加到收藏」。",
+            emptyTitle: settings.t("还没有喜爱歌曲", "No Favorites Yet"),
+            emptyMessage: settings.t("点击歌曲右侧的星标，或在右键菜单里选择「喜爱歌曲」。", "Tap the star on any song to save it to Favorites."),
             onPlay: { model.playContext(tracks, startingAt: 0) },
             onShuffle: { model.shufflePlay(tracks) }
         ) {
-            HeartArtworkTile(size: 172)
+            FavoriteArtworkTile(size: 172)
         }
     }
 }
 
 struct RecentView: View {
     @Environment(AppModel.self) private var model
+    @Environment(AppSettings.self) private var settings
 
     var body: some View {
         let tracks = model.recent
         let total = tracks.reduce(0) { $0 + max(0, $1.durationMs) }
         CollectionDetailView(
-            eyebrow: "我的音乐",
-            title: "最近播放",
-            meta: "\(tracks.count) 首歌曲 · \(Fmt.totalDuration(total))",
+            eyebrow: settings.t("资料库", "LIBRARY"),
+            title: settings.t("最近播放", "Recently Played"),
+            meta: settings.t("\(tracks.count) 首歌曲 · \(Fmt.totalDuration(total))", "\(tracks.count) songs · \(Fmt.totalDuration(total))"),
             tracks: tracks,
-            emptyTitle: "还没有播放记录",
-            emptyMessage: "播放过的歌曲会在这里出现，最多保留 40 首。",
+            emptyTitle: settings.t("还没有播放记录", "No Play History"),
+            emptyMessage: settings.t("播放过的歌曲会在这里出现，最多保留 40 首。", "Songs you play will appear here (up to 40 tracks)."),
             onPlay: { model.playContext(tracks, startingAt: 0) },
             onShuffle: { model.shufflePlay(tracks) }
         ) {
@@ -90,7 +86,7 @@ struct RecentView: View {
     }
 }
 
-struct HeartArtworkTile: View {
+struct FavoriteArtworkTile: View {
     var size: CGFloat = 172
 
     var body: some View {
@@ -106,7 +102,7 @@ struct HeartArtworkTile: View {
                         endPoint: .bottomTrailing
                     )
                 )
-            Image(systemName: "heart.fill")
+            Image(systemName: "star.fill")
                 .font(.system(size: size * 0.36, weight: .bold))
                 .foregroundStyle(Color.white.opacity(0.92))
                 .shadow(color: .black.opacity(0.25), radius: 12, y: 6)

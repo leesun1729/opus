@@ -33,7 +33,7 @@ struct ImportPlaylistSheet: View {
     @AuraState private var mode: ImportMode = .link
     @AuraState private var linkText = ""
     @AuraState private var textPayload = ""
-    @AuraState private var textSource = "bilibili"
+    @AuraState private var textSource = "all"
     @AuraState private var name = ""
     @AuraState private var pickedFileURL: URL? = nil
     @AuraState private var isDropTarget = false
@@ -116,7 +116,7 @@ struct ImportPlaylistSheet: View {
                 Text("导入歌单")
                     .font(.aura(20, .bold))
                     .foregroundStyle(Color.auraText)
-                Text("支持网易云、QQ、酷狗音乐歌单与 Bilibili 视频/收藏夹链接，文本可按 B 站或 LX 音乐源匹配，也可导入 M3U / JSON 歌单文件")
+                Text("粘贴歌单分享链接、逐行输入歌曲名，或导入 M3U / JSON 歌单文件，系统将自动匹配高音质与逐字歌词版本")
                     .font(.aura(12.5))
                     .foregroundStyle(Color.auraSecondary)
                     .lineLimit(2)
@@ -192,7 +192,7 @@ struct ImportPlaylistSheet: View {
                 Image(systemName: "link")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Color.auraSecondary)
-                TextField("粘贴链接，例如 https://music.163.com/playlist?id=… 或 https://y.qq.com/n/ryqq/playlist/…", text: $linkText)
+                TextField("粘贴歌单或曲目分享链接…", text: $linkText)
                     .textFieldStyle(.plain)
                     .font(.aura(13.5))
                     .foregroundStyle(Color.auraText)
@@ -214,10 +214,9 @@ struct ImportPlaylistSheet: View {
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.auraStroke, lineWidth: 0.7))
 
             VStack(alignment: .leading, spacing: 7) {
-                LinkHelpRow(icon: "play.rectangle.fill", text: "Bilibili 视频链接或 BV 号：导入该视频（多 P 自动拆分为多首）")
-                LinkHelpRow(icon: "star.fill", text: "Bilibili 收藏夹链接（包含 fid）：导入整个收藏夹")
-                LinkHelpRow(icon: "music.note.list", text: "网易云 / QQ / 酷狗音乐歌单与单曲链接：读取歌单并通过 LX 音乐源直接解析播放")
-                LinkHelpRow(icon: "link.badge.plus", text: "酷狗歌单分享链接（songlist/gcid_…）自动解析完整歌单；文本列表可按 B 站 / 网易云 / QQ / 酷狗 / 酷我 / 咪咕匹配")
+                LinkHelpRow(icon: "music.note.list", text: "歌单分享链接：直接粘贴完整分享文案或 URL，自动提取全部曲目")
+                LinkHelpRow(icon: "sparkles", text: "智能匹配：自动优选无损 / Hi-Res 高音质与逐字歌词版本")
+                LinkHelpRow(icon: "doc.text", text: "本地文件：支持 M3U / M3U8 / JSON 歌单导入")
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -250,21 +249,9 @@ struct ImportPlaylistSheet: View {
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.auraStroke, lineWidth: 0.7))
 
             HStack(spacing: 12) {
-                Text("匹配平台")
-                    .font(.aura(12.5, .medium))
+                Text("自动匹配最优音质与逐字歌词版本")
+                    .font(.aura(12, .medium))
                     .foregroundStyle(Color.auraSecondary)
-                Picker("匹配平台", selection: $textSource) {
-                    Text("B站").tag("bilibili")
-                    Text("网易云").tag("netease")
-                    Text("QQ").tag("qq")
-                    Text("酷狗").tag("kugou")
-                    Text("酷我").tag("kuwo")
-                    Text("咪咕").tag("migu")
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(maxWidth: 360)
-                .disabled(isImporting)
                 Spacer(minLength: 0)
                 Text("已填写 \(lineCount(textPayload).count) / \(maxTextLines) 行")
                     .font(.aura(11.5).monospacedDigit())
@@ -382,7 +369,7 @@ struct ImportPlaylistSheet: View {
                     .font(.aura(12.5))
                     .foregroundStyle(Color.auraSecondary)
             } else {
-                Text("导入时会在后台自动匹配最佳音源，支持直接粘贴带链接的分享文案")
+                Text("导入时会在后台自动匹配高音质版本，支持直接粘贴带链接的分享文案")
                     .font(.aura(11.5))
                     .foregroundStyle(Color.auraTertiary)
             }

@@ -148,17 +148,17 @@ fn import_link(
         });
     }
 
-    Err("无法识别该链接。支持：网易云音乐 / QQ音乐 / 酷狗音乐（含 gcid 云歌单）歌单链接、B站视频与收藏夹链接、本地歌单文件".into())
+    Err("无法识别该链接，请检查分享链接格式或导入本地 M3U / JSON 歌单文件".into())
 }
 
-fn bilibili_fav_notice(fav: &crate::adapters::bilibili::BilibiliFavorites, fid: &str) -> String {
-    let mut parts = vec![format!("B站收藏夹《{}》（fid {}）", fav.title, fid)];
+fn bilibili_fav_notice(fav: &crate::adapters::bilibili::BilibiliFavorites, _fid: &str) -> String {
+    let mut parts = vec![format!("已导入歌单《{}》", fav.title)];
     if fav.total_media_count > 0 {
-        parts.push(format!("收藏夹页面显示 {} 个内容", fav.total_media_count));
+        parts.push(format!("共识别 {} 个条目", fav.total_media_count));
     }
-    parts.push(format!("导入 {} 首可播视频", fav.tracks.len()));
+    parts.push(format!("导入 {} 首可播曲目", fav.tracks.len()));
     if fav.skipped_items > 0 {
-        parts.push(format!("已自动跳过 {} 个失效视频或非普通视频条目", fav.skipped_items));
+        parts.push(format!("已自动跳过 {} 个不可用条目", fav.skipped_items));
     }
     parts.join("；")
 }
@@ -533,7 +533,13 @@ fn import_text(
     if truncated_lines > 0 {
         parts.push(format!("超过单次文本上限 {limit} 行，超出的 {truncated_lines} 行未导入"));
     }
-    let name = requested_name.unwrap_or_else(|| format!("{} · 导入歌单", source_label(source)));
+    let name = requested_name.unwrap_or_else(|| {
+        if source == "all" || source.is_empty() {
+            "导入歌单".to_string()
+        } else {
+            format!("{} · 导入歌单", source_label(source))
+        }
+    });
     Ok(Outcome {
         name: Some(name),
         source: source.to_string(),
@@ -801,6 +807,10 @@ fn resolve_query(
     let q = query.trim();
     if q.is_empty() {
         return Ok(None);
+    }
+    if source == "all" || source.is_empty() {
+        let resp = core.search("all", q, 5)?;
+        return Ok(resp.tracks.into_iter().next());
     }
     if is_lx_platform(source) {
         let tracks = core.search_lx(source, q, 5)?;

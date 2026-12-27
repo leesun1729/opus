@@ -33,6 +33,7 @@ struct AMLLLyricsView: View {
     var motionEnabled: Bool = true
     var translationEnabled: Bool = true
     var isActive: Bool = true
+    var forceDarkStyle: Bool = false
     var engine: PlayerEngine? = nil
     var previewLoopMs: Int = 0
     var staticTimeMs: Int? = nil
@@ -41,7 +42,7 @@ struct AMLLLyricsView: View {
 
     var body: some View {
         AMLLWebRepresentable(
-            isDark: colorScheme == .dark,
+            isDark: forceDarkStyle || colorScheme == .dark,
             lines: lines,
             loadID: loadID,
             lyricsRevision: lyricsRevision,

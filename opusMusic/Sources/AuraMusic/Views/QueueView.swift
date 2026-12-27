@@ -2,6 +2,7 @@ import SwiftUI
 
 struct QueuePanel: View {
     @Environment(AppModel.self) private var model
+    @Environment(AppSettings.self) private var settings
     var isModalSheet: Bool = false
 
     private func close() {
@@ -20,14 +21,14 @@ struct QueuePanel: View {
                 // Lazy so queues with thousands of songs only build visible rows.
                 LazyVStack(alignment: .leading, spacing: 6) {
                     if let current = model.currentTrack {
-                        sectionLabel("正在播放")
+                        sectionLabel(settings.t("正在播放", "Now Playing"))
                         currentRow(current)
                     }
                     HStack {
-                        sectionLabel("接下来播放")
+                        sectionLabel(settings.t("接下来播放", "Up Next"))
                         Spacer()
                         if !model.queue.upNext.isEmpty {
-                            Text("\(model.queue.upNext.count) 首")
+                            Text(settings.t("\(model.queue.upNext.count) 首", "\(model.queue.upNext.count)"))
                                 .font(.aura(11).monospacedDigit())
                                 .foregroundStyle(Color.auraTertiary)
                         }
@@ -38,10 +39,10 @@ struct QueuePanel: View {
                             Image(systemName: "text.append")
                                 .font(.system(size: 20, weight: .medium))
                                 .foregroundStyle(Color.auraTertiary)
-                            Text("队列里还没有更多歌曲")
+                            Text(settings.t("队列里还没有更多歌曲", "No Upcoming Songs"))
                                 .font(.aura(12.5, .medium))
                                 .foregroundStyle(Color.auraSecondary)
-                            Text("在歌曲上右键选择「下一首播放」或「添加到播放队列」")
+                            Text(settings.t("在歌曲上右键选择「下一首播放」或「添加到播放队列」", "Right-click any song and choose Play Next or Add to Queue."))
                                 .font(.aura(11.5))
                                 .foregroundStyle(Color.auraTertiary)
                                 .multilineTextAlignment(.center)
@@ -50,8 +51,12 @@ struct QueuePanel: View {
                         .padding(.vertical, 28)
                         .padding(.horizontal, 12)
                     } else {
-                        ForEach(Array(model.queue.upNext.enumerated()), id: \.offset) { position, track in
-                            QueueRow(track: track, position: position, trackIndex: model.queue.upNextIndices[position])
+                        ForEach(model.queue.upNext.indices, id: \.self) { position in
+                            QueueRow(
+                                track: model.queue.upNext[position],
+                                position: position,
+                                trackIndex: model.queue.upNextIndices[position]
+                            )
                         }
                     }
                 }
@@ -74,10 +79,10 @@ struct QueuePanel: View {
     private var header: some View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("播放队列")
+                Text(settings.t("待播清单", "Playing Next"))
                     .font(.aura(17, .bold))
                     .foregroundStyle(Color.auraText)
-                Text("共 \(model.queue.total) 首")
+                Text(settings.t("共 \(model.queue.total) 首", "\(model.queue.total) songs"))
                     .font(.aura(11.5))
                     .foregroundStyle(Color.auraSecondary)
             }
@@ -120,14 +125,14 @@ struct QueuePanel: View {
 
     private var footer: some View {
         HStack {
-            Button("清空队列") {
+            Button(settings.t("清空队列", "Clear")) {
                 model.clearQueue()
             }
             .buttonStyle(AccentPillButtonStyle(prominent: false))
             .disabled(model.queue.total == 0)
             .opacity(model.queue.total == 0 ? 0.45 : 1)
             Spacer()
-            Button("完成") {
+            Button(settings.t("完成", "Done")) {
                 close()
             }
             .buttonStyle(AccentPillButtonStyle(prominent: true))
@@ -146,12 +151,15 @@ struct QueuePanel: View {
 
 private struct QueueRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(AppSettings.self) private var settings
     let track: Track
     let position: Int
     let trackIndex: Int
 
     @AuraState private var hovering = false
     @AuraState private var targeted = false
+
+    private var isFavorite: Bool { model.isFavorite(track) }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -167,6 +175,16 @@ private struct QueueRow: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
+            if isFavorite || hovering {
+                FavoriteStarButton(
+                    isFavorite: isFavorite,
+                    style: .row,
+                    size: 24,
+                    helpText: isFavorite ? settings.t("取消喜爱", "Unfavorite") : settings.t("喜爱歌曲", "Favorite")
+                ) {
+                    model.toggleFavorite(track)
+                }
+            }
             if hovering {
                 Button {
                     model.removeQueueTrack(at: trackIndex)
@@ -176,7 +194,7 @@ private struct QueueRow: View {
                         .foregroundStyle(Color.auraSecondary)
                 }
                 .buttonStyle(.plain)
-                .help("从队列移除")
+                .help(settings.t("从队列移除", "Remove from Queue"))
             } else {
                 Image(systemName: "line.3.horizontal")
                     .font(.system(size: 11, weight: .semibold))
@@ -212,23 +230,26 @@ private struct QueueRow: View {
             Button {
                 model.jumpToQueueTrack(trackIndex)
             } label: {
-                Label("立即播放", systemImage: "play.fill")
+                Label(settings.t("立即播放", "Play Now"), systemImage: "play.fill")
             }
             Button {
                 model.playNext(track)
             } label: {
-                Label("移到下一首", systemImage: "text.line.first.and.arrowtriangle.forward")
+                Label(settings.t("下一首播放", "Play Next"), systemImage: "text.line.first.and.arrowtriangle.forward")
             }
             Button {
                 model.toggleFavorite(track)
             } label: {
-                Label("收藏", systemImage: "heart")
+                Label(
+                    isFavorite ? settings.t("取消喜爱", "Unfavorite") : settings.t("喜爱歌曲", "Favorite"),
+                    systemImage: isFavorite ? "star.slash" : "star"
+                )
             }
             Divider()
             Button(role: .destructive) {
                 model.removeQueueTrack(at: trackIndex)
             } label: {
-                Label("从队列移除", systemImage: "minus.circle")
+                Label(settings.t("从队列移除", "Remove from Queue"), systemImage: "minus.circle")
             }
         }
         .animation(.easeOut(duration: 0.14), value: hovering)
@@ -242,13 +263,13 @@ private struct QueueGlassChrome: ViewModifier {
     func body(content: Content) -> some View {
         if enabled {
             content
-                .glassEffect(.regular.tint(Color.auraGlassTint), in: .rect(cornerRadius: 24))
+                .glassEffect(.regular, in: .rect(cornerRadius: 24))
                 .overlay(
                     RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .strokeBorder(Color.auraStroke, lineWidth: 0.8)
+                        .strokeBorder(Color.auraStroke, lineWidth: 0.7)
                         .allowsHitTesting(false)
                 )
-                .shadow(color: .black.opacity(0.45), radius: 30, x: 0, y: 16)
+                .shadow(color: .black.opacity(0.32), radius: 26, x: 0, y: 14)
         } else {
             content
         }

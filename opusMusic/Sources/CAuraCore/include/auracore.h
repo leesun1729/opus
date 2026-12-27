@@ -60,6 +60,16 @@ char *aura_warmup(AuraCore *core);
 char *aura_cache_stats(AuraCore *core);
 char *aura_cache_clear(AuraCore *core, const char *what);
 
+// ── accounts & discovery ──
+char *aura_accounts_state(AuraCore *core);
+char *aura_account_qr_create(AuraCore *core, const char *platform);
+char *aura_account_qr_poll(AuraCore *core, const char *platform, const char *key);
+char *aura_account_login_cookie(AuraCore *core, const char *platform, const char *raw_cookie);
+char *aura_account_logout(AuraCore *core, const char *platform);
+char *aura_account_refresh(AuraCore *core, const char *platform);
+char *aura_discover_home(AuraCore *core);
+char *aura_fetch_remote_playlist(AuraCore *core, const char *source, const char *playlist_id);
+
 #ifdef __cplusplus
 }
 #endif

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct CollectionDetailView<HeaderArt: View>: View {
     @Environment(AppModel.self) private var model
+    @Environment(AppSettings.self) private var settings
 #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 #endif
@@ -76,6 +77,7 @@ struct CollectionDetailView<HeaderArt: View>: View {
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 22) {
+                DetailBackHeaderBar()
                 heroHeader
                 actionBar
                 if !importMissed.isEmpty {
@@ -110,7 +112,7 @@ struct CollectionDetailView<HeaderArt: View>: View {
                 }
             }
             .padding(.horizontal, isCompact ? 18 : 34)
-            .padding(.top, isCompact ? 14 : 28)
+            .padding(.top, isCompact ? 14 : 42)
             .padding(.bottom, isCompact ? 172 : 130)
         }
         .alert("重命名歌单", isPresented: $isRenamePresented) {
@@ -195,14 +197,14 @@ struct CollectionDetailView<HeaderArt: View>: View {
     private var actionBar: some View {
         HStack(spacing: 12) {
             Button(action: onPlay) {
-                Label("播放", systemImage: "play.fill")
+                Label(settings.t("播放", "Play"), systemImage: "play.fill")
             }
             .buttonStyle(AccentPillButtonStyle(prominent: true))
             .disabled(tracks.isEmpty)
             .opacity(tracks.isEmpty ? 0.45 : 1)
 
             Button(action: onShuffle) {
-                Label("随机播放", systemImage: "shuffle")
+                Label(settings.t("随机播放", "Shuffle"), systemImage: "shuffle")
             }
             .buttonStyle(AccentPillButtonStyle(prominent: false))
             .disabled(tracks.isEmpty)
@@ -218,7 +220,7 @@ struct CollectionDetailView<HeaderArt: View>: View {
                     Image(systemName: "pencil")
                 }
                 .buttonStyle(HoverCircleButtonStyle(size: 34))
-                .help("重命歌单")
+                .help(settings.t("重命名歌单", "Rename Playlist"))
             }
             if isEditable, onDelete != nil {
                 Button {
@@ -227,7 +229,7 @@ struct CollectionDetailView<HeaderArt: View>: View {
                     Image(systemName: "trash")
                 }
                 .buttonStyle(HoverCircleButtonStyle(size: 34))
-                .help("删除歌单")
+                .help(settings.t("删除歌单", "Delete Playlist"))
             }
         }
     }
@@ -238,20 +240,18 @@ struct CollectionDetailView<HeaderArt: View>: View {
         // view) before the first frame can be shown.
         LazyVStack(alignment: .leading, spacing: 2) {
             if isEditable, let playlistId {
-                ForEach(Array(tracks.enumerated()), id: \.offset) { index, track in
+                ForEach(tracks.indices, id: \.self) { index in
                     PlaylistTrackRow(
-                        track: track,
+                        track: tracks[index],
                         context: tracks,
-                        number: index + 1,
                         playlistId: playlistId
                     )
                 }
             } else {
-                ForEach(Array(tracks.enumerated()), id: \.offset) { index, track in
+                ForEach(tracks.indices, id: \.self) { index in
                     TrackRow(
-                        track: track,
+                        track: tracks[index],
                         context: tracks,
-                        number: index + 1,
                         showAlbum: true
                     )
                 }
@@ -266,7 +266,6 @@ private struct PlaylistTrackRow: View {
     @Environment(AppModel.self) private var model
     let track: Track
     let context: [Track]
-    let number: Int
     let playlistId: String
     @AuraState private var isDropTarget = false
 
@@ -274,7 +273,6 @@ private struct PlaylistTrackRow: View {
         TrackRow(
             track: track,
             context: context,
-            number: number,
             showAlbum: true,
             isInPlaylistId: playlistId
         )

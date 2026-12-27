@@ -7,7 +7,8 @@ extension Notification.Name {
     static let auraPlayerDidSeek = Notification.Name("opus.playerDidSeek")
 }
 
-/// Owns the AVPlayer and exposes observable transport state.
+/// Owns the active `AVPlayer` (plus an overlapping outgoing `AVPlayer` during
+/// equal-power track crossfades) and exposes observable transport state.
 @MainActor
 @Observable
 final class PlayerEngine {
@@ -18,7 +19,15 @@ final class PlayerEngine {
         case failed(String)
     }
 
-    @ObservationIgnored private let player = AVPlayer()
+    @ObservationIgnored private var player = AVPlayer()
+    @ObservationIgnored private var outgoingPlayer: AVPlayer?
+    @ObservationIgnored private var fadeTimer: Timer?
+    @ObservationIgnored private var fadeStartDate: Date?
+    @ObservationIgnored private var fadeDuration: Double = 0
+    @ObservationIgnored private var incomingGain: Float = 1.0
+    @ObservationIgnored private var outgoingGain: Float = 0.0
+    @ObservationIgnored private var crossfadeFiredForCurrentItem = false
+
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var endObserver: NSObjectProtocol?
     @ObservationIgnored private var failureObserver: NSObjectProtocol?
@@ -31,10 +40,14 @@ final class PlayerEngine {
     @ObservationIgnored private var tickObservers: [UUID: (Double, Double) -> Void] = [:]
 
     @ObservationIgnored var onTrackEnded: (() -> Void)?
+    @ObservationIgnored var onCrossfadeNeeded: (() -> Void)?
     @ObservationIgnored var onTick: ((Double, Double) -> Void)?
     @ObservationIgnored var onFailure: ((String) -> Void)?
     @ObservationIgnored var onReadyToPlay: (() -> Void)?
     @ObservationIgnored var onVolumeChanged: ((Double) -> Void)?
+
+    @ObservationIgnored var crossfadeEnabled: Bool = true
+    @ObservationIgnored var crossfadeSeconds: Double = 4.0
 
     private(set) var itemKey: String?
     private(set) var loadState: LoadState = .idle
@@ -45,22 +58,9 @@ final class PlayerEngine {
     var isMuted: Bool = false { didSet { applyVolume() } }
 
     init() {
-        player.actionAtItemEnd = .pause
-        player.volume = Float(volume)
-        // Playback always uses local cached files; waiting to minimize stalling
-        // only adds avoidable startup delay for local AVPlayerItems.
-        player.automaticallyWaitsToMinimizeStalling = false
+        configurePlayer(player)
         PlatformAudioSession.configureForPlayback()
-
-        timeObserver = player.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 0.2, preferredTimescale: 600),
-            queue: .main
-        ) { [weak self] time in
-            let seconds = time.seconds
-            MainActor.assumeIsolated {
-                self?.tick(seconds)
-            }
-        }
+        attachTimeObserver(to: player)
 
         endObserver = NotificationCenter.default.addObserver(
             forName: AVPlayerItem.didPlayToEndTimeNotification,
@@ -131,15 +131,33 @@ final class PlayerEngine {
     }
 
     deinit {
+        fadeTimer?.invalidate()
         if let timeObserver {
             player.removeTimeObserver(timeObserver)
         }
     }
 
+    private func configurePlayer(_ target: AVPlayer) {
+        target.actionAtItemEnd = .pause
+        target.automaticallyWaitsToMinimizeStalling = false
+        target.isMuted = isMuted
+        target.volume = Float(max(0, min(1, volume)))
+    }
+
+    private func attachTimeObserver(to target: AVPlayer) {
+        timeObserver = target.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.2, preferredTimescale: 600),
+            queue: .main
+        ) { [weak self] time in
+            let seconds = time.seconds
+            MainActor.assumeIsolated {
+                self?.tick(seconds)
+            }
+        }
+    }
+
     // MARK: - Playback clock subscribers
 
-    /// A lightweight 5 Hz clock for views that should not invalidate their whole
-    /// body whenever `currentTime` changes (notably the lyrics sheet).
     func addTickObserver(_ observer: @escaping (Double, Double) -> Void) -> UUID {
         let token = UUID()
         tickObservers[token] = observer
@@ -150,10 +168,38 @@ final class PlayerEngine {
         tickObservers.removeValue(forKey: token)
     }
 
-    // MARK: - Loading
+    // MARK: - Loading & Equal-Power Crossfade
 
-    func load(url: URL, key: String, autoplay: Bool, durationHint: Double) {
+    func load(url: URL, key: String, autoplay: Bool, durationHint: Double, crossfadeOverlap: Double = 0) {
         itemObservation = nil
+        crossfadeFiredForCurrentItem = false
+
+        let shouldCrossfade = crossfadeOverlap >= 0.25
+            && autoplay
+            && player.currentItem != nil
+            && isPlaying
+            && itemKey != key
+
+        if shouldCrossfade {
+            finishOutgoingPlayer()
+            if let obs = timeObserver {
+                player.removeTimeObserver(obs)
+                timeObserver = nil
+            }
+            outgoingPlayer = player
+            outgoingGain = incomingGain
+
+            let nextPlayer = AVPlayer()
+            configurePlayer(nextPlayer)
+            nextPlayer.volume = 0
+            player = nextPlayer
+            attachTimeObserver(to: player)
+            incomingGain = 0
+        } else {
+            finishOutgoingPlayer()
+            incomingGain = 1.0
+        }
+
         let item = AVPlayerItem(url: url)
         let itemId = ObjectIdentifier(item)
         currentItemId = itemId
@@ -177,11 +223,54 @@ final class PlayerEngine {
             PlatformAudioSession.activateIfNeeded()
             player.play()
             isPlaying = true
+            if shouldCrossfade {
+                beginCrossfadeRamp(duration: crossfadeOverlap)
+            } else {
+                applyVolume()
+            }
         } else {
             player.pause()
             isPlaying = false
+            applyVolume()
         }
         pushTick()
+    }
+
+    private func beginCrossfadeRamp(duration seconds: Double) {
+        fadeTimer?.invalidate()
+        fadeStartDate = Date()
+        fadeDuration = max(0.25, seconds)
+        let startOut = max(0.05, outgoingGain)
+
+        fadeTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, let started = self.fadeStartDate else { return }
+                let elapsed = Date().timeIntervalSince(started)
+                let p = min(1.0, max(0.0, elapsed / self.fadeDuration))
+                // Equal-power sine/cosine curve prevents volume dip in the middle of transitions.
+                let angle = p * (.pi / 2.0)
+                self.incomingGain = Float(sin(angle))
+                self.outgoingGain = startOut * Float(cos(angle))
+                self.applyVolume()
+                if p >= 1.0 {
+                    self.finishOutgoingPlayer()
+                    self.incomingGain = 1.0
+                    self.applyVolume()
+                }
+            }
+        }
+    }
+
+    private func finishOutgoingPlayer() {
+        fadeTimer?.invalidate()
+        fadeTimer = nil
+        fadeStartDate = nil
+        if let out = outgoingPlayer {
+            out.pause()
+            out.replaceCurrentItem(with: nil)
+            outgoingPlayer = nil
+        }
+        outgoingGain = 0
     }
 
     private func itemStatusChanged(rawStatus: Int, itemDuration: Double, errorText: String) {
@@ -190,6 +279,7 @@ final class PlayerEngine {
             let text = errorText.isEmpty ? "无法解码该音频" : errorText
             loadState = .failed(text)
             isPlaying = false
+            finishOutgoingPlayer()
             onFailure?(text)
         case AVPlayerItem.Status.readyToPlay.rawValue:
             loadState = .ready
@@ -209,16 +299,21 @@ final class PlayerEngine {
         PlatformAudioSession.activateIfNeeded()
         if duration > 0, currentTime >= duration - 0.05 {
             currentTime = 0
+            crossfadeFiredForCurrentItem = false
             player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
         }
         player.play()
         isPlaying = true
+        applyVolume()
         pushTick()
     }
 
     func pause() {
+        finishOutgoingPlayer()
+        incomingGain = 1.0
         player.pause()
         isPlaying = false
+        applyVolume()
         pushTick()
     }
 
@@ -231,14 +326,15 @@ final class PlayerEngine {
         let upper = duration > 0 ? duration : seconds
         let clamped = min(max(0, seconds), upper)
         currentTime = clamped
+        if duration > 0 && (duration - clamped) > crossfadeSeconds + 0.5 {
+            crossfadeFiredForCurrentItem = false
+        }
         let target = CMTime(seconds: clamped, preferredTimescale: 600)
         player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
         pushTick()
         NotificationCenter.default.post(name: .auraPlayerDidSeek, object: NSNumber(value: clamped))
     }
 
-    /// Exact live AVPlayer clock for syncing external lyric renderers (not the
-    /// 5 Hz cached `currentTime` property).
     func clockSnapshot() -> (time: Double, isPlaying: Bool, rate: Double) {
         guard player.currentItem != nil else { return (0, false, 1) }
         let seconds = player.currentTime().seconds
@@ -248,13 +344,17 @@ final class PlayerEngine {
     }
 
     func replay() {
+        crossfadeFiredForCurrentItem = false
         seek(to: 0)
         play()
     }
 
     func stop() {
+        finishOutgoingPlayer()
+        incomingGain = 1.0
         itemObservation = nil
         currentItemId = nil
+        crossfadeFiredForCurrentItem = false
         player.pause()
         player.replaceCurrentItem(with: nil)
         isPlaying = false
@@ -277,6 +377,17 @@ final class PlayerEngine {
             if changed {
                 currentTime = seconds
             }
+            // Trigger automatic track crossfade when approaching the end of a long enough song.
+            if crossfadeEnabled,
+               isPlaying,
+               !crossfadeFiredForCurrentItem,
+               crossfadeSeconds >= 1.0,
+               duration > crossfadeSeconds * 2.2,
+               (duration - seconds) <= crossfadeSeconds
+            {
+                crossfadeFiredForCurrentItem = true
+                onCrossfadeNeeded?()
+            }
         } else if !isPlaying {
             return
         }
@@ -285,7 +396,6 @@ final class PlayerEngine {
 
     private func pushTick() {
         onTick?(currentTime, duration)
-        // Copy before calling out so an observer may safely remove itself.
         for observer in Array(tickObservers.values) {
             observer(currentTime, duration)
         }
@@ -299,7 +409,12 @@ final class PlayerEngine {
     }
 
     private func applyVolume() {
+        let base = Float(max(0, min(1, volume)))
         player.isMuted = isMuted
-        player.volume = Float(max(0, min(1, volume)))
+        player.volume = base * incomingGain
+        if let out = outgoingPlayer {
+            out.isMuted = isMuted
+            out.volume = base * outgoingGain
+        }
     }
 }

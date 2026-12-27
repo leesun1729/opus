@@ -32,16 +32,7 @@ struct Track: Codable, Identifiable, Hashable, Sendable {
     }
 
     var sourceLabel: String {
-        switch source {
-        case "bilibili": return "Bilibili"
-        case "local": return "本地文件"
-        case "netease": return "网易云音乐"
-        case "qq": return "QQ音乐"
-        case "kugou": return "酷狗音乐"
-        case "kuwo": return "酷我音乐"
-        case "migu": return "咪咕音乐"
-        default: return source.isEmpty ? "未知来源" : source
-        }
+        source == "local" ? "本地音乐" : "未知艺人"
     }
 }
 
@@ -63,6 +54,64 @@ struct ResolveResponse: Codable, Sendable {
     var waveform: [Float]?
     var cached: Bool
     var notice: String?
+
+    /// Standard audiophile quality tier label: Hi-Res / 无损 / 高品 / 标准 / 流畅 / 试听.
+    func qualityTierLabel(isEnglish: Bool) -> String {
+        if preview {
+            return isEnglish ? "Preview" : "试听"
+        }
+        let q = quality.lowercased()
+        let f = format.lowercased()
+        let kbps = normalizedKbps
+
+        if q.contains("hi-res") || q.contains("hires") || q.contains("24bit")
+            || q.contains("master") || q.contains("atmos") || q.contains("全景声")
+            || kbps >= 1411
+        {
+            return "Hi-Res"
+        }
+        if f == "flac" || f == "alac" || f == "wav" || f == "ape" || f == "aiff"
+            || q.contains("无损") || q.contains("lossless") || q.contains("flac") || q.contains("sq")
+            || kbps >= 700
+        {
+            return isEnglish ? "Lossless" : "无损"
+        }
+        if kbps >= 256
+            || q.contains("320") || q.contains("hq") || q.contains("高品")
+            || q.contains("极高") || q.contains("高音质") || q.contains("高码")
+        {
+            return isEnglish ? "HQ" : "高品"
+        }
+        if kbps >= 96 || kbps == 0
+            || q.contains("128") || q.contains("192") || q.contains("标准")
+        {
+            return isEnglish ? "Standard" : "标准"
+        }
+        return isEnglish ? "Low" : "流畅"
+    }
+
+    var isHiResOrLossless: Bool {
+        if preview { return false }
+        let q = quality.lowercased()
+        let f = format.lowercased()
+        let kbps = normalizedKbps
+        return q.contains("hi-res") || q.contains("hires") || q.contains("无损")
+            || q.contains("lossless") || f == "flac" || f == "alac" || f == "wav" || kbps >= 700
+    }
+
+    /// Detailed codec + bitrate string shown in tooltips.
+    var technicalSummary: String {
+        var parts: [String] = []
+        if !format.isEmpty { parts.append(format.uppercased()) }
+        if normalizedKbps > 0 { parts.append("\(normalizedKbps) kbps") }
+        if !quality.isEmpty { parts.append(quality) }
+        return parts.joined(separator: " · ")
+    }
+
+    private var normalizedKbps: Int {
+        guard let b = bitrate, b > 0 else { return 0 }
+        return b > 10_000 ? b / 1000 : b
+    }
 }
 
 struct Playlist: Codable, Identifiable, Hashable, Sendable {
@@ -77,15 +126,8 @@ struct Playlist: Codable, Identifiable, Hashable, Sendable {
 
     var sourceDisplayName: String {
         switch source {
-        case "bilibili": return "Bilibili"
-        case "netease": return "网易云音乐"
-        case "qq": return "QQ音乐"
-        case "kugou": return "酷狗音乐"
-        case "kuwo": return "酷我音乐"
-        case "migu": return "咪咕音乐"
-        case "json": return "导入歌单"
-        case "m3u", "m3u8": return "M3U 歌单"
-        default: return "本地歌单"
+        case "json", "m3u", "m3u8": return "导入歌单"
+        default: return "歌单"
         }
     }
 }
@@ -191,6 +233,125 @@ struct CoverResult: Codable, Sendable {
 
 struct WaveformResult: Codable, Sendable {
     var peaks: [Float]
+}
+
+// MARK: - Accounts & Discovery
+
+struct AccountProfile: Codable, Hashable, Sendable {
+    var platform: String
+    var userId: String
+    var nickname: String
+    var avatarUrl: String = ""
+    var signature: String = ""
+    var vipLabel: String = ""
+    var level: Int = 0
+    var playlistCount: Int = 0
+
+    var normalizedAvatarUrl: String {
+        let u = avatarUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        if u.hasPrefix("//") { return "https:" + u }
+        if u.hasPrefix("http://") { return "https://" + u.dropFirst(7) }
+        return u
+    }
+
+    var platformTitle: String {
+        switch platform {
+        case "netease": return "网易云音乐"
+        case "kugou": return "酷狗音乐"
+        default: return platform
+        }
+    }
+}
+
+struct AccountsState: Codable, Hashable, Sendable {
+    var netease: AccountProfile?
+    var kugou: AccountProfile?
+
+    var primaryProfile: AccountProfile? {
+        netease ?? kugou
+    }
+
+    var loggedInCount: Int {
+        (netease != nil ? 1 : 0) + (kugou != nil ? 1 : 0)
+    }
+}
+
+struct QrLoginStart: Codable, Sendable {
+    var platform: String
+    var key: String
+    var qrUrl: String
+    var qrImageUrl: String?
+}
+
+struct QrLoginPoll: Codable, Sendable {
+    var platform: String
+    var status: String
+    var message: String = ""
+    var nickname: String?
+    var avatarUrl: String?
+    var profile: AccountProfile?
+}
+
+struct RemotePlaylistSummary: Codable, Identifiable, Hashable, Sendable {
+    var id: String
+    var source: String
+    var name: String
+    var creator: String = ""
+    var coverUrl: String = ""
+    var trackCount: Int = 0
+    var description: String = ""
+    var isUserOwned: Bool = false
+    var isFavorites: Bool = false
+
+    var routeKey: String { "\(source):\(id)" }
+
+    var normalizedCoverUrl: String {
+        let u = coverUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        if u.hasPrefix("//") { return "https:" + u }
+        if u.hasPrefix("http://") { return "https://" + u.dropFirst(7) }
+        return u
+    }
+
+    var sourceLabel: String {
+        switch source {
+        case "netease": return "网易云音乐"
+        case "kugou": return "酷狗音乐"
+        default: return source
+        }
+    }
+}
+
+struct RemotePlaylistDetail: Codable, Sendable {
+    var playlist: RemotePlaylistSummary
+    var tracks: [Track]
+}
+
+struct DiscoveryFeed: Codable, Sendable {
+    var dailySongs: [Track] = []
+    var radarSongs: [Track] = []
+    var recommendedSongs: [Track] = []
+    var recommendedPlaylists: [RemotePlaylistSummary] = []
+    var neteasePlaylists: [RemotePlaylistSummary] = []
+    var kugouPlaylists: [RemotePlaylistSummary] = []
+    var notice: String?
+
+    static let empty = DiscoveryFeed()
+}
+
+struct ArtistSummary: Identifiable, Hashable, Sendable {
+    var id: String { name }
+    var name: String
+    var coverUrl: String
+    var tracks: [Track]
+    var albums: [AlbumSummary]
+}
+
+struct AlbumSummary: Identifiable, Hashable, Sendable {
+    var id: String { "\(name)::\(artist)" }
+    var name: String
+    var artist: String
+    var coverUrl: String
+    var tracks: [Track]
 }
 
 struct CoreError: LocalizedError, Sendable, Equatable {

@@ -241,6 +241,51 @@ fn run(core: &Core, args: &[String]) -> Result<(), String> {
             println!("{}", serde_json::to_string(&res.peaks).unwrap());
             Ok(())
         }
+        "accounts" => {
+            let state = core.accounts_state();
+            println!("{}", serde_json::to_string_pretty(&state).unwrap());
+            Ok(())
+        }
+        "qr-create" => {
+            let platform = args.get(1).cloned().unwrap_or_else(|| "netease".into());
+            let start = core.account_qr_create(&platform)?;
+            println!("{}", serde_json::to_string_pretty(&start).unwrap());
+            Ok(())
+        }
+        "discover" => {
+            let feed = core.discover_home();
+            println!(
+                "daily={} radar={} rec_songs={} rec_playlists={} ne_playlists={} kg_playlists={}",
+                feed.daily_songs.len(),
+                feed.radar_songs.len(),
+                feed.recommended_songs.len(),
+                feed.recommended_playlists.len(),
+                feed.netease_playlists.len(),
+                feed.kugou_playlists.len()
+            );
+            for p in feed.recommended_playlists.iter().take(6) {
+                println!("  [{}] {} ({}首, id={})", p.source, p.name, p.track_count, p.id);
+            }
+            for t in feed.recommended_songs.iter().take(6) {
+                println!("  ♪ [{}] {} — {}", t.source, t.title, t.artist);
+            }
+            Ok(())
+        }
+        "remote-playlist" => {
+            let source = args.get(1).cloned().unwrap_or_else(|| "netease".into());
+            let id = args.get(2).cloned().unwrap_or_default();
+            let detail = core.fetch_remote_playlist(&source, &id)?;
+            println!(
+                "playlist: [{}] {} ({} tracks)",
+                detail.playlist.source,
+                detail.playlist.name,
+                detail.tracks.len()
+            );
+            for t in detail.tracks.iter().take(6) {
+                println!("  ♪ {} — {} (id={})", t.title, t.artist, t.id);
+            }
+            Ok(())
+        }
         other => Err(format!("unknown command: {other}")),
     }
 }

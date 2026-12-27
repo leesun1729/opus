@@ -2,12 +2,12 @@ import SwiftUI
 
 struct TrackRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(AppSettings.self) private var settings
 #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 #endif
     let track: Track
     var context: [Track]? = nil
-    var number: Int? = nil
     var showAlbum: Bool = true
     var showArtwork: Bool = true
     var isInPlaylistId: String? = nil
@@ -36,11 +36,13 @@ struct TrackRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            leadingCell
-                .frame(width: 26)
             if showArtwork {
-                ArtworkView(track: track, size: 42, cornerRadius: 8)
+                artworkCell
+            } else if isPending || isCurrent || hovering {
+                compactStatusGlyph
+                    .frame(width: 24, height: 24)
             }
+
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(track.title)
@@ -51,7 +53,7 @@ struct TrackRow: View {
                         PreviewBadge()
                     }
                 }
-                Text(track.artist.isEmpty ? "未知艺人" : track.artist)
+                Text(track.artist.isEmpty ? settings.t("未知艺人", "Unknown Artist") : track.artist)
                     .font(.aura(12.5))
                     .foregroundStyle(Color.auraSecondary)
                     .lineLimit(1)
@@ -66,25 +68,22 @@ struct TrackRow: View {
                     .frame(width: 160, alignment: .leading)
             }
 
-            Button {
+            FavoriteStarButton(
+                isFavorite: isFavorite,
+                style: .row,
+                size: 28,
+                helpText: isFavorite ? settings.t("取消喜爱", "Unfavorite") : settings.t("喜爱歌曲", "Favorite")
+            ) {
                 model.toggleFavorite(track)
-            } label: {
-                Image(systemName: isFavorite ? "heart.fill" : "heart")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(isFavorite ? Color.auraAccentSoft : Color.auraSecondary)
-                    .frame(width: 26, height: 26)
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
             .opacity(isFavorite || hovering || isCompact ? 1 : 0)
-            .help(isFavorite ? "取消收藏" : "添加到收藏")
 
             Text(Fmt.duration(durationMs))
                 .font(.aura(12.5).monospacedDigit())
                 .foregroundStyle(Color.auraSecondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.78)
-                .frame(width: 58, alignment: .trailing)
+                .frame(width: 54, alignment: .trailing)
         }
         .padding(.horizontal, 10)
         .frame(height: 56)
@@ -99,8 +98,31 @@ struct TrackRow: View {
         .contextMenu { contextMenuItems }
     }
 
+    private var artworkCell: some View {
+        ZStack {
+            ArtworkView(track: track, size: 42, cornerRadius: 8)
+            if isPending || isCurrent || hovering {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.black.opacity(0.40))
+                    .frame(width: 42, height: 42)
+                if isPending {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(Color.white)
+                } else if hovering {
+                    Image(systemName: isCurrent && isPlayingNow ? "pause.fill" : "play.fill")
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundStyle(Color.white)
+                } else if isCurrent {
+                    EqualizerBars(isAnimating: isPlayingNow, color: .white)
+                }
+            }
+        }
+        .frame(width: 42, height: 42)
+    }
+
     @ViewBuilder
-    private var leadingCell: some View {
+    private var compactStatusGlyph: some View {
         if isPending {
             ProgressView()
                 .controlSize(.mini)
@@ -111,14 +133,6 @@ struct TrackRow: View {
                 .foregroundStyle(Color.auraText)
         } else if isCurrent {
             EqualizerBars(isAnimating: isPlayingNow)
-        } else if let number {
-            Text("\(number)")
-                .font(.aura(12, .medium).monospacedDigit())
-                .foregroundStyle(Color.auraTertiary)
-        } else {
-            Image(systemName: "music.note")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Color.auraTertiary)
         }
     }
 
@@ -135,22 +149,22 @@ struct TrackRow: View {
         Button {
             model.play(track, in: context ?? [track])
         } label: {
-            Label("播放", systemImage: "play.fill")
+            Label(settings.t("播放", "Play"), systemImage: "play.fill")
         }
         Button {
             model.playNext(track)
         } label: {
-            Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+            Label(settings.t("下一首播放", "Play Next"), systemImage: "text.line.first.and.arrowtriangle.forward")
         }
         Button {
             model.enqueue(track)
         } label: {
-            Label("添加到播放队列", systemImage: "text.append")
+            Label(settings.t("添加到播放队列", "Add to Queue"), systemImage: "text.append")
         }
         Divider()
         Menu {
             if model.library.playlists.isEmpty {
-                Text("还没有歌单")
+                Text(settings.t("还没有歌单", "No Playlists Yet"))
             } else {
                 ForEach(model.library.playlists) { playlist in
                     Button(playlist.name) {
@@ -159,32 +173,58 @@ struct TrackRow: View {
                 }
             }
         } label: {
-            Label("添加到歌单", systemImage: "text.badge.plus")
+            Label(settings.t("添加到歌单", "Add to Playlist"), systemImage: "text.badge.plus")
         }
         Button {
             model.toggleFavorite(track)
         } label: {
-            Label(isFavorite ? "取消收藏" : "添加到收藏", systemImage: isFavorite ? "heart.slash" : "heart")
+            Label(
+                isFavorite ? settings.t("取消喜爱", "Unfavorite") : settings.t("喜爱歌曲", "Favorite"),
+                systemImage: isFavorite ? "star.slash" : "star"
+            )
         }
         if let id = isInPlaylistId {
             Divider()
             Button(role: .destructive) {
                 model.removeTrackFromPlaylist(playlistId: id, trackKey: track.key)
             } label: {
-                Label("从歌单中移除", systemImage: "minus.circle")
+                Label(settings.t("从歌单中移除", "Remove from Playlist"), systemImage: "minus.circle")
+            }
+        }
+        if !track.artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !track.album.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        {
+            Divider()
+            if !track.artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let primaryArtist = track.artist
+                    .components(separatedBy: CharacterSet(charactersIn: "/、,&"))
+                    .first?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? track.artist
+                Button {
+                    model.navigate(to: .artist(primaryArtist))
+                } label: {
+                    Label(settings.t("前往艺人", "Go to Artist"), systemImage: "music.mic")
+                }
+            }
+            if !track.album.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Button {
+                    model.navigate(to: .album(track.album, track.artist))
+                } label: {
+                    Label(settings.t("前往专辑", "Go to Album"), systemImage: "square.stack")
+                }
             }
         }
         Divider()
         Button {
             copyInfo()
         } label: {
-            Label("复制歌曲信息", systemImage: "doc.on.doc")
+            Label(settings.t("复制歌曲信息", "Copy Song Info"), systemImage: "doc.on.doc")
         }
     }
 
     private func copyInfo() {
         let text = track.artist.isEmpty ? track.title : "\(track.title) - \(track.artist)"
         PlatformPasteboard.copy(text)
-        model.showToast("已复制歌曲信息", icon: "doc.on.doc")
+        model.showToast(settings.t("已复制歌曲信息", "Copied Song Info"), icon: "doc.on.doc")
     }
 }

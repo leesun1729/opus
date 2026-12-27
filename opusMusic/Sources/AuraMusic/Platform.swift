@@ -27,6 +27,14 @@ extension PlatformImage {
 #endif
     }
 
+    nonisolated static func from(data: Data) -> PlatformImage? {
+#if os(macOS)
+        NSImage(data: data)
+#else
+        UIImage(data: data)
+#endif
+    }
+
     var underlyingCGImage: CGImage? {
 #if os(macOS)
         cgImage(forProposedRect: nil, context: nil, hints: nil)
@@ -124,7 +132,9 @@ enum PlatformAudioSession {
     static func configureForPlayback() {
 #if os(iOS)
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .default)
+        // `.longFormAudio` tells iOS to present Opus natively in Dynamic Island
+        // and the Lock Screen Now Playing widget alongside Apple Music.
+        try? session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: [])
         try? session.setActive(true)
 #endif
     }
@@ -132,7 +142,9 @@ enum PlatformAudioSession {
     @MainActor
     static func activateIfNeeded() {
 #if os(iOS)
-        try? AVAudioSession.sharedInstance().setActive(true)
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: [])
+        try? session.setActive(true)
 #endif
     }
 }

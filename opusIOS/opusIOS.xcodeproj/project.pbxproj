@@ -20,6 +20,7 @@
 		59ABF78B74C40AD5CC0C6F26 /* NowPlayingCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4494E4FF6BE456102282A60B /* NowPlayingCenter.swift */; };
 		9EBAE385430662A705F3A872 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A97605D778DFFA0A5AE6713 /* Theme.swift */; };
 		8EE4C7274C90A1911DD0544D /* AMLLLyricsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EE76C0C44D5C73059E59168 /* AMLLLyricsView.swift */; };
+		A1C00E71B4529083F2D46E11 /* AccountSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C00E71B4529083F2D46E12 /* AccountSheet.swift */; };
 		7D2CB86B2AF0B6361DADCD40 /* ArtworkComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA790EAC30A4516F5D4D67CD /* ArtworkComponents.swift */; };
 		F988427FFC68440EEB746B9D /* BrandLogo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99E0E1EB7B7E7140A7822E86 /* BrandLogo.swift */; };
 		DFF94BAEADF00B90B0FD22E9 /* CollectionDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 285A2864AB81BACF54A6FA69 /* CollectionDetailView.swift */; };
@@ -28,6 +29,7 @@
 		734675A146208F30C8FCF9D3 /* HomeCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 799963390CCAEE06CFEA1ECA /* HomeCards.swift */; };
 		61F963E76B557BB000DE78F5 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 969DEA79891BE4D929BF01A4 /* HomeView.swift */; };
 		5F834E8DBD32584409BFD487 /* ImportPlaylistSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B83398628FE545061D8F08F8 /* ImportPlaylistSheet.swift */; };
+		B2D11F82C5630194A3E57F21 /* LibraryViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2D11F82C5630194A3E57F22 /* LibraryViews.swift */; };
 		8F6B54F38ECC2E159BAFCB3F /* LyricsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA14D609DF7490A10CC8E3C2 /* LyricsView.swift */; };
 		35F346E76803AFDE4DA74BA9 /* NowPlayingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F08FC4B7607778D9F7C9021 /* NowPlayingView.swift */; };
 		526167805E0099C022D3A9CF /* PlayerBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC40BABCC06EA93F34688B8B /* PlayerBarView.swift */; };
@@ -57,6 +59,7 @@
 		4494E4FF6BE456102282A60B /* NowPlayingCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NowPlayingCenter.swift"; path = "../opusMusic/Sources/AuraMusic/System/NowPlayingCenter.swift"; sourceTree = "<group>"; };
 		5A97605D778DFFA0A5AE6713 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "Theme.swift"; path = "../opusMusic/Sources/AuraMusic/Theme.swift"; sourceTree = "<group>"; };
 		3EE76C0C44D5C73059E59168 /* AMLLLyricsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AMLLLyricsView.swift"; path = "../opusMusic/Sources/AuraMusic/Views/AMLLLyricsView.swift"; sourceTree = "<group>"; };
+		A1C00E71B4529083F2D46E12 /* AccountSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AccountSheet.swift"; path = "../opusMusic/Sources/AuraMusic/Views/AccountSheet.swift"; sourceTree = "<group>"; };
 		DA790EAC30A4516F5D4D67CD /* ArtworkComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ArtworkComponents.swift"; path = "../opusMusic/Sources/AuraMusic/Views/ArtworkComponents.swift"; sourceTree = "<group>"; };
 		99E0E1EB7B7E7140A7822E86 /* BrandLogo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BrandLogo.swift"; path = "../opusMusic/Sources/AuraMusic/Views/BrandLogo.swift"; sourceTree = "<group>"; };
 		285A2864AB81BACF54A6FA69 /* CollectionDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CollectionDetailView.swift"; path = "../opusMusic/Sources/AuraMusic/Views/CollectionDetailView.swift"; sourceTree = "<group>"; };
@@ -65,6 +68,7 @@
 		799963390CCAEE06CFEA1ECA /* HomeCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HomeCards.swift"; path = "../opusMusic/Sources/AuraMusic/Views/HomeCards.swift"; sourceTree = "<group>"; };
 		969DEA79891BE4D929BF01A4 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HomeView.swift"; path = "../opusMusic/Sources/AuraMusic/Views/HomeView.swift"; sourceTree = "<group>"; };
 		B83398628FE545061D8F08F8 /* ImportPlaylistSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ImportPlaylistSheet.swift"; path = "../opusMusic/Sources/AuraMusic/Views/ImportPlaylistSheet.swift"; sourceTree = "<group>"; };
+		B2D11F82C5630194A3E57F22 /* LibraryViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LibraryViews.swift"; path = "../opusMusic/Sources/AuraMusic/Views/LibraryViews.swift"; sourceTree = "<group>"; };
 		DA14D609DF7490A10CC8E3C2 /* LyricsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LyricsView.swift"; path = "../opusMusic/Sources/AuraMusic/Views/LyricsView.swift"; sourceTree = "<group>"; };
 		4F08FC4B7607778D9F7C9021 /* NowPlayingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NowPlayingView.swift"; path = "../opusMusic/Sources/AuraMusic/Views/NowPlayingView.swift"; sourceTree = "<group>"; };
 		BC40BABCC06EA93F34688B8B /* PlayerBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PlayerBarView.swift"; path = "../opusMusic/Sources/AuraMusic/Views/PlayerBarView.swift"; sourceTree = "<group>"; };
@@ -136,6 +140,7 @@
 			isa = PBXGroup;
 			children = (
 				3EE76C0C44D5C73059E59168 /* AMLLLyricsView.swift */,
+				A1C00E71B4529083F2D46E12 /* AccountSheet.swift */,
 				DA790EAC30A4516F5D4D67CD /* ArtworkComponents.swift */,
 				99E0E1EB7B7E7140A7822E86 /* BrandLogo.swift */,
 				285A2864AB81BACF54A6FA69 /* CollectionDetailView.swift */,
@@ -144,6 +149,7 @@
 				799963390CCAEE06CFEA1ECA /* HomeCards.swift */,
 				969DEA79891BE4D929BF01A4 /* HomeView.swift */,
 				B83398628FE545061D8F08F8 /* ImportPlaylistSheet.swift */,
+				B2D11F82C5630194A3E57F22 /* LibraryViews.swift */,
 				DA14D609DF7490A10CC8E3C2 /* LyricsView.swift */,
 				4F08FC4B7607778D9F7C9021 /* NowPlayingView.swift */,
 				BC40BABCC06EA93F34688B8B /* PlayerBarView.swift */,
@@ -264,6 +270,7 @@
 				59ABF78B74C40AD5CC0C6F26 /* NowPlayingCenter.swift in Sources */,
 				9EBAE385430662A705F3A872 /* Theme.swift in Sources */,
 				8EE4C7274C90A1911DD0544D /* AMLLLyricsView.swift in Sources */,
+				A1C00E71B4529083F2D46E11 /* AccountSheet.swift in Sources */,
 				7D2CB86B2AF0B6361DADCD40 /* ArtworkComponents.swift in Sources */,
 				F988427FFC68440EEB746B9D /* BrandLogo.swift in Sources */,
 				DFF94BAEADF00B90B0FD22E9 /* CollectionDetailView.swift in Sources */,
@@ -272,6 +279,7 @@
 				734675A146208F30C8FCF9D3 /* HomeCards.swift in Sources */,
 				61F963E76B557BB000DE78F5 /* HomeView.swift in Sources */,
 				5F834E8DBD32584409BFD487 /* ImportPlaylistSheet.swift in Sources */,
+				B2D11F82C5630194A3E57F21 /* LibraryViews.swift in Sources */,
 				8F6B54F38ECC2E159BAFCB3F /* LyricsView.swift in Sources */,
 				35F346E76803AFDE4DA74BA9 /* NowPlayingView.swift in Sources */,
 				526167805E0099C022D3A9CF /* PlayerBarView.swift in Sources */,
@@ -330,7 +338,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(PROJECT_DIR)/Frameworks",
@@ -340,7 +348,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.5.0;
+				MARKETING_VERSION = 0.6.0;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-framework",
@@ -364,7 +372,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(PROJECT_DIR)/Frameworks",
@@ -374,7 +382,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.5.0;
+				MARKETING_VERSION = 0.6.0;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-framework",

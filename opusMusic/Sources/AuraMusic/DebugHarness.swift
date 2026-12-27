@@ -52,7 +52,6 @@ extension AppModel {
 
         case "search":
             destination = .search
-            searchPlatform = .bilibili
             searchQuery = "周杰伦"
             submitSearch()
             await waitForSearch()
@@ -61,20 +60,18 @@ extension AppModel {
 
         case "search_lx":
             destination = .search
-            searchPlatform = .netease
             searchQuery = ProcessInfo.processInfo.environment["AURA_SEARCH_QUERY"] ?? "周杰伦 晴天"
             submitSearch()
             await waitForSearch()
-            log("stage search_lx platform=\(searchPlatform.rawValue) count=\(searchResults.count) first=\(searchResults.first?.title ?? "-")")
+            log("stage search_lx count=\(searchResults.count) first=\(searchResults.first?.title ?? "-")")
             try? await Task.sleep(nanoseconds: 10_000_000_000)
 
         case "search_qq":
             destination = .search
-            searchPlatform = .qq
             searchQuery = ProcessInfo.processInfo.environment["AURA_SEARCH_QUERY"] ?? "周杰伦 晴天"
             submitSearch()
             await waitForSearch()
-            log("stage search_qq platform=\(searchPlatform.rawValue) count=\(searchResults.count) first=\(searchResults.first?.title ?? "-")")
+            log("stage search_qq count=\(searchResults.count) first=\(searchResults.first?.title ?? "-")")
             try? await Task.sleep(nanoseconds: 10_000_000_000)
 
         case "nowplaying_info":

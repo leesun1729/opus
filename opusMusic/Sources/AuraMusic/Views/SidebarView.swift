@@ -2,100 +2,146 @@ import SwiftUI
 
 struct SidebarView: View {
     @Environment(AppModel.self) private var model
+    @Environment(AppSettings.self) private var settings
+    @AuraState private var isLibraryExpanded = true
+    @AuraState private var isPlaylistsExpanded = true
     @AuraState private var isNewPlaylistPrompt = false
     @AuraState private var newPlaylistName = ""
     @AuraState private var pendingDelete: Playlist?
 
+    private var syncedCloudPlaylists: [RemotePlaylistSummary] {
+        model.discovery.neteasePlaylists + model.discovery.kugouPlaylists
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 3) {
-                    navRow(.home, title: "现在就听", symbol: "house.fill")
-                    navRow(.search, title: "搜索", symbol: "magnifyingglass")
-                    navRow(.favorites, title: "我的收藏", symbol: "heart.fill")
-                    navRow(.recent, title: "最近播放", symbol: "clock.fill")
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 2) {
+                // Primary Navigation
+                navRow(.home, title: settings.t("主页", "Home"), symbol: "house.fill", tint: .auraAccentSoft)
+                navRow(.search, title: settings.t("搜索", "Search"), symbol: "magnifyingglass", tint: .auraAccentSoft)
 
-                    Rectangle()
-                        .fill(Color.auraSeparator)
-                        .frame(height: 1)
-                        .padding(.vertical, 10)
+                // Collapsible "资料库" / "Library" Section
+                sectionToggle(settings.t("资料库", "Library"), expanded: $isLibraryExpanded)
+                    .padding(.top, 14)
 
-                    HStack(spacing: 4) {
-                        Text("歌单")
-                            .font(.aura(11.5, .semibold))
-                            .foregroundStyle(Color.auraSecondary)
-                        Spacer()
-                        Button {
-                            model.isImportPresented = true
-                        } label: {
-                            Label("导入", systemImage: "square.and.arrow.down")
+                if isLibraryExpanded {
+                    navRow(.recentlyAdded, title: settings.t("最近添加", "Recently Added"), symbol: "clock", tint: .auraAccentSoft)
+                    navRow(.artists, title: settings.t("艺人", "Artists"), symbol: "music.mic", tint: .auraAccentSoft)
+                    navRow(.albums, title: settings.t("专辑", "Albums"), symbol: "square.stack", tint: .auraAccentSoft)
+                    navRow(.songs, title: settings.t("歌曲", "Songs"), symbol: "music.note", tint: .auraAccentSoft)
+                    navRow(.favorites, title: settings.t("喜爱歌曲", "Favorites"), symbol: "star.fill", tint: .auraAccentSoft)
+                    navRow(.recent, title: settings.t("最近播放", "Recently Played"), symbol: "clock.arrow.circlepath", tint: .auraAccentSoft)
+                }
+
+                // Collapsible "播放列表" / "Playlists" Section (import lives exclusively in Recently Added)
+                HStack(spacing: 4) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            isPlaylistsExpanded.toggle()
                         }
-                        .buttonStyle(SidebarImportButtonStyle())
-                        .help("导入歌单 (⌘I)")
-                        Button {
-                            newPlaylistName = ""
-                            isNewPlaylistPrompt = true
-                        } label: {
-                            Image(systemName: "plus")
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(settings.t("播放列表", "Playlists"))
+                                .font(.aura(12, .semibold))
+                                .foregroundStyle(Color.auraSecondary)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundStyle(Color.auraTertiary)
+                                .rotationEffect(.degrees(isPlaylistsExpanded ? 0 : -90))
                         }
-                        .buttonStyle(HoverCircleButtonStyle(size: 24))
-                        .help("新建歌单")
+                        .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, 8)
+                    .buttonStyle(.plain)
 
-                    if model.library.playlists.isEmpty {
-                        Text("还没有歌单，点击 + 新建或导入一个吧")
-                            .font(.aura(12))
-                            .foregroundStyle(Color.auraTertiary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 8)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        ForEach(model.library.playlists) { playlist in
-                            playlistRow(playlist)
+                    Spacer()
+
+                    Button {
+                        newPlaylistName = ""
+                        isNewPlaylistPrompt = true
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .buttonStyle(HoverCircleButtonStyle(size: 24))
+                    .help(settings.t("新建歌单", "New Playlist"))
+                }
+                .padding(.horizontal, 10)
+                .padding(.top, 16)
+                .padding(.bottom, 4)
+
+                if isPlaylistsExpanded {
+                    navRow(.allPlaylists, title: settings.t("所有播放列表", "All Playlists"), symbol: "square.grid.2x2", tint: .auraAccentSoft)
+
+                    ForEach(model.library.playlists) { playlist in
+                        playlistRow(playlist)
+                    }
+
+                    if !syncedCloudPlaylists.isEmpty {
+                        HStack(spacing: 6) {
+                            Text(settings.t("云端同步", "Cloud Synced"))
+                                .font(.aura(11, .semibold))
+                                .foregroundStyle(Color.auraTertiary)
+                            Spacer()
                         }
+                        .padding(.horizontal, 10)
+                        .padding(.top, 8)
+                        .padding(.bottom, 2)
+
+                        ForEach(syncedCloudPlaylists) { summary in
+                            remotePlaylistRow(summary)
+                        }
+                    }
+
+                    if model.library.playlists.isEmpty && syncedCloudPlaylists.isEmpty {
+                        Text(settings.t("点击 + 新建歌单，或前往主页头像登录同步云端歌单", "Tap + to create a playlist, or sign in from Home to sync cloud playlists"))
+                            .font(.aura(11.5))
+                            .foregroundStyle(Color.auraTertiary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .padding(.horizontal, 6)
-#if os(macOS)
-                .padding(.top, 36)
-#else
-                .padding(.top, 10)
-#endif
-                .padding(.bottom, 12)
             }
-            footer
+            .padding(.horizontal, 6)
+#if os(macOS)
+            .padding(.top, 36)
+#else
+            .padding(.top, 12)
+#endif
+            .padding(.bottom, 16)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .padding(.top, 8)
-        .padding(.bottom, 12)
-        .frame(width: 238, alignment: .topLeading)
+        .padding(.bottom, 10)
+        .frame(width: 242, alignment: .topLeading)
         .frame(maxHeight: .infinity, alignment: .topLeading)
-        .auraGlass(cornerRadius: 26, tint: Color.auraGlassTint)
+        .auraGlass(cornerRadius: 24)
         .overlay(
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .strokeBorder(Color.auraStroke, lineWidth: 0.8)
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(Color.auraStroke, lineWidth: 0.65)
                 .allowsHitTesting(false)
         )
-        .alert("新建歌单", isPresented: $isNewPlaylistPrompt) {
-            TextField("歌单名称", text: $newPlaylistName)
-            Button("取消", role: .cancel) {}
-            Button("创建") {
+        .alert(settings.t("新建歌单", "New Playlist"), isPresented: $isNewPlaylistPrompt) {
+            TextField(settings.t("歌单名称", "Playlist Name"), text: $newPlaylistName)
+            Button(settings.t("取消", "Cancel"), role: .cancel) {}
+            Button(settings.t("创建", "Create")) {
                 model.createPlaylist(named: newPlaylistName)
             }
         } message: {
-            Text("给你的新歌单起个名字")
+            Text(settings.t("给你的新歌单起个名字", "Enter a name for your new playlist"))
         }
-        .alert("删除歌单", isPresented: deleteAlertBinding) {
-            Button("取消", role: .cancel) { pendingDelete = nil }
-            Button("删除", role: .destructive) {
+        .alert(settings.t("删除歌单", "Delete Playlist"), isPresented: deleteAlertBinding) {
+            Button(settings.t("取消", "Cancel"), role: .cancel) { pendingDelete = nil }
+            Button(settings.t("删除", "Delete"), role: .destructive) {
                 if let target = pendingDelete {
                     model.deletePlaylist(id: target.id)
                 }
                 pendingDelete = nil
             }
         } message: {
-            Text("确定删除「\(pendingDelete?.name ?? "")」吗？此操作无法撤销。")
+            Text(settings.t(
+                "确定删除「\(pendingDelete?.name ?? "")」吗？此操作无法撤销。",
+                "Delete \"\(pendingDelete?.name ?? "")\"? This cannot be undone."
+            ))
         }
     }
 
@@ -106,21 +152,42 @@ struct SidebarView: View {
         )
     }
 
-    private func navRow(_ destination: AppModel.Destination, title: String, symbol: String) -> some View {
+    private func sectionToggle(_ title: String, expanded: Binding<Bool>) -> some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.18)) {
+                expanded.wrappedValue.toggle()
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(title)
+                    .font(.aura(12, .semibold))
+                    .foregroundStyle(Color.auraSecondary)
+                Spacer()
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Color.auraTertiary)
+                    .rotationEffect(.degrees(expanded.wrappedValue ? 0 : -90))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func navRow(_ destination: AppModel.Destination, title: String, symbol: String, tint: Color) -> some View {
         let selected = model.destination == destination
         return SidebarNavRow(selected: selected) {
-            withAnimation(.easeInOut(duration: 0.18)) {
-                model.destination = destination
-            }
+            model.navigate(to: destination, recordHistory: false)
         } content: {
             HStack(spacing: 10) {
                 Image(systemName: symbol)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
                     .frame(width: 20)
-                    .foregroundStyle(selected ? Color.auraAccentSoft : Color.auraText.opacity(0.78))
+                    .foregroundStyle(selected ? tint : tint.opacity(0.86))
                 Text(title)
                     .font(.aura(13.5, selected ? .semibold : .medium))
-                    .foregroundStyle(selected ? Color.auraText : Color.auraText.opacity(0.74))
+                    .foregroundStyle(selected ? Color.auraText : Color.auraText.opacity(0.82))
                 Spacer(minLength: 0)
             }
         }
@@ -129,19 +196,15 @@ struct SidebarView: View {
     private func playlistRow(_ playlist: Playlist) -> some View {
         let selected = model.destination == .playlist(playlist.id)
         return SidebarNavRow(selected: selected) {
-            withAnimation(.easeInOut(duration: 0.18)) {
-                model.destination = .playlist(playlist.id)
-            }
+            model.navigate(to: .playlist(playlist.id), recordHistory: false)
         } content: {
-            HStack(spacing: 10) {
-                PlaylistArtwork(playlist: playlist, size: 26, cornerRadius: 6)
+            HStack(spacing: 9) {
+                PlaylistArtwork(playlist: playlist, size: 24, cornerRadius: 5)
                     .shadow(color: .clear, radius: 0)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(playlist.name)
-                        .font(.aura(13, selected ? .semibold : .medium))
-                        .foregroundStyle(Color.auraText.opacity(selected ? 1 : 0.8))
-                        .lineLimit(1)
-                }
+                Text(playlist.name)
+                    .font(.aura(13, selected ? .semibold : .medium))
+                    .foregroundStyle(Color.auraText.opacity(selected ? 1 : 0.84))
+                    .lineLimit(1)
                 Spacer(minLength: 0)
                 Text("\(playlist.tracks.count)")
                     .font(.aura(11).monospacedDigit())
@@ -152,87 +215,47 @@ struct SidebarView: View {
             Button {
                 model.playPlaylist(playlist)
             } label: {
-                Label("播放", systemImage: "play.fill")
+                Label(settings.t("播放", "Play"), systemImage: "play.fill")
             }
             Button {
                 model.playPlaylist(playlist, shuffled: true)
             } label: {
-                Label("随机播放", systemImage: "shuffle")
+                Label(settings.t("随机播放", "Shuffle"), systemImage: "shuffle")
             }
             Divider()
             Button(role: .destructive) {
                 pendingDelete = playlist
             } label: {
-                Label("删除歌单", systemImage: "trash")
+                Label(settings.t("删除歌单", "Delete Playlist"), systemImage: "trash")
             }
         }
     }
 
-    private var footer: some View {
-        VStack(spacing: 8) {
-            Rectangle()
-                .fill(Color.auraSeparator)
-                .frame(height: 1)
-
-            Button {
-                withAnimation(.easeInOut(duration: 0.18)) {
-                    model.destination = .settings
-                }
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "gearshape.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(model.destination == .settings ? Color.auraAccentSoft : Color.auraSecondary)
-                    Text("设置")
-                        .font(.aura(12.5, .medium))
-                        .foregroundStyle(model.destination == .settings ? Color.auraText : Color.auraSecondary)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(Color.primary.opacity(model.destination == .settings ? 0.08 : 0))
-                )
-                .contentShape(Rectangle())
+    private func remotePlaylistRow(_ summary: RemotePlaylistSummary) -> some View {
+        let selected: Bool = {
+            if case .remotePlaylist(let current) = model.destination {
+                return current.routeKey == summary.routeKey
             }
-            .buttonStyle(.plain)
-            .help("打开设置")
-        }
-    }
-}
-
-/// Compact capsule button for the playlist-section "导入" entry.
-private struct SidebarImportButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        SidebarImportButtonBody(configuration: configuration)
-    }
-
-    private struct SidebarImportButtonBody: View {
-        let configuration: ButtonStyleConfiguration
-        @AuraState private var hovering = false
-
-        var body: some View {
-            configuration.label
-                .labelStyle(.titleAndIcon)
-                .font(.aura(11, .semibold))
-                .foregroundStyle(Color.auraText.opacity(hovering ? 1 : 0.86))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(Color.primary.opacity(configuration.isPressed ? 0.12 : (hovering ? 0.08 : 0.05)))
+            return false
+        }()
+        return SidebarNavRow(selected: selected) {
+            model.navigate(to: .remotePlaylist(summary), recordHistory: false)
+        } content: {
+            HStack(spacing: 9) {
+                // Use the actual synced playlist artwork cover in the sidebar.
+                RemoteCoverView(
+                    url: summary.normalizedCoverUrl,
+                    seed: summary.name,
+                    size: 24,
+                    cornerRadius: 5,
+                    placeholderSymbol: summary.isFavorites ? "star.fill" : "music.note.list"
                 )
-                .overlay(
-                    Capsule(style: .continuous)
-                        .strokeBorder(Color.auraStroke, lineWidth: 0.6)
-                )
-                .scaleEffect(configuration.isPressed ? 0.95 : 1)
-                .contentShape(Capsule())
-                .onHover { hovering = $0 }
-                .animation(.easeOut(duration: 0.14), value: hovering)
-                .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+                Text(summary.name)
+                    .font(.aura(13, selected ? .semibold : .medium))
+                    .foregroundStyle(Color.auraText.opacity(selected ? 1 : 0.84))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
         }
     }
 }
@@ -247,11 +270,11 @@ private struct SidebarNavRow<Content: View>: View {
         Button(action: action) {
             content()
                 .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+                .padding(.vertical, 7)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(selected ? Color.primary.opacity(0.09) : Color.primary.opacity(hovering ? 0.045 : 0))
+                        .fill(selected ? Color.auraSelection : Color.primary.opacity(hovering ? 0.045 : 0))
                 )
                 .contentShape(Rectangle())
         }

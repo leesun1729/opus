@@ -102,6 +102,184 @@ struct ArtworkView: View {
     }
 }
 
+/// Loads any remote artwork or avatar URL through `ArtworkStore` so it benefits
+/// from bounded memory caching, disk caching, downsampling, and platform headers.
+struct RemoteCoverView: View {
+    let url: String
+    let seed: String
+    var size: CGFloat = 48
+    var cornerRadius: CGFloat = 10
+    var isCircle: Bool = false
+    var shadow: Bool = false
+    var placeholderSymbol: String = "music.note"
+
+    @AuraState private var loadedImage: PlatformImage? = nil
+    @AuraState private var loadedKey: String = ""
+
+    private var normalizedURL: String {
+        let u = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        if u.hasPrefix("//") { return "https:" + u }
+        if u.hasPrefix("http://") { return "https://" + u.dropFirst(7) }
+        return u
+    }
+
+    var body: some View {
+        let px = ArtworkStore.pixelBucket(for: size)
+        let normURL = normalizedURL
+        let taskKey = "remote|\(normURL)|px:\(px)"
+        let image: PlatformImage? = {
+            if loadedKey == taskKey { return loadedImage }
+            return ArtworkStore.shared.cachedImage(forURL: normURL, maxPixel: px)
+        }()
+
+        ZStack {
+            if image == nil {
+                ZStack {
+                    ArtworkPalette.gradient(for: seed)
+                    Image(systemName: placeholderSymbol)
+                        .font(.system(size: size * 0.38, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.86))
+                }
+            }
+            if let image {
+                Image(platformImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: size, height: size)
+                    .clipped()
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(isCircle ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)))
+        .shadow(
+            color: shadow ? Color.black.opacity(0.24) : .clear,
+            radius: shadow ? max(6, size * 0.08) : 0,
+            x: 0,
+            y: shadow ? max(3, size * 0.04) : 0
+        )
+        .task(id: taskKey) {
+            guard !normURL.isEmpty else {
+                loadedImage = nil
+                loadedKey = taskKey
+                return
+            }
+            let store = ArtworkStore.shared
+            if let cached = store.cachedImage(forURL: normURL, maxPixel: px) {
+                loadedImage = cached
+                loadedKey = taskKey
+                return
+            }
+            loadedImage = nil
+            loadedKey = taskKey
+            let decoded = await store.image(forURL: normURL, maxPixel: px)
+            if !Task.isCancelled {
+                loadedImage = decoded
+            }
+        }
+    }
+}
+
+/// Aspect-preserving full-bleed remote image view for wide/editorial banners
+/// (such as Artist headers). Always fills its proposed frame via `.scaledToFill()`
+/// without distorting aspect ratio or leaving square cutouts.
+struct FillRemoteArtworkView: View {
+    let url: String
+    let seed: String
+    var maxPixel: Int = 512
+
+    @AuraState private var loadedImage: PlatformImage? = nil
+    @AuraState private var loadedKey: String = ""
+
+    private var normalizedURL: String {
+        let u = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        if u.hasPrefix("//") { return "https:" + u }
+        if u.hasPrefix("http://") { return "https://" + u.dropFirst(7) }
+        return u
+    }
+
+    var body: some View {
+        let normURL = normalizedURL
+        let taskKey = "fill|\(normURL)|px:\(maxPixel)"
+        let image: PlatformImage? = {
+            if loadedKey == taskKey { return loadedImage }
+            return ArtworkStore.shared.cachedImage(forURL: normURL, maxPixel: maxPixel)
+        }()
+
+        ZStack {
+            ArtworkPalette.gradient(for: seed)
+            if let image {
+                Color.clear
+                    .overlay {
+                        Image(platformImage: image)
+                            .resizable()
+                            .scaledToFill()
+                    }
+                    .clipped()
+            }
+        }
+        .clipped()
+        .task(id: taskKey) {
+            guard !normURL.isEmpty else {
+                loadedImage = nil
+                loadedKey = taskKey
+                return
+            }
+            let store = ArtworkStore.shared
+            if let cached = store.cachedImage(forURL: normURL, maxPixel: maxPixel) {
+                loadedImage = cached
+                loadedKey = taskKey
+                return
+            }
+            loadedImage = nil
+            loadedKey = taskKey
+            let decoded = await store.image(forURL: normURL, maxPixel: maxPixel)
+            if !Task.isCancelled {
+                loadedImage = decoded
+            }
+        }
+    }
+}
+
+/// Circular account avatar button matching Apple Music's top-right profile trigger.
+struct AccountAvatarView: View {
+    let profile: AccountProfile?
+    var size: CGFloat = 34
+
+    var body: some View {
+        Group {
+            if let profile, !profile.normalizedAvatarUrl.isEmpty {
+                RemoteCoverView(
+                    url: profile.normalizedAvatarUrl,
+                    seed: profile.nickname,
+                    size: size,
+                    isCircle: true,
+                    placeholderSymbol: "person.fill"
+                )
+            } else if let profile {
+                ZStack {
+                    Circle().fill(LinearGradient.auraAccentGradient)
+                    Text(String(profile.nickname.prefix(1)).uppercased())
+                        .font(.system(size: size * 0.44, weight: .bold))
+                        .foregroundStyle(Color.white)
+                }
+                .frame(width: size, height: size)
+            } else {
+                ZStack {
+                    Circle().fill(Color.auraSurface)
+                    Image(systemName: "person.crop.circle.fill")
+                        .font(.system(size: size * 0.64, weight: .regular))
+                        .foregroundStyle(Color.auraAccentSoft)
+                }
+                .frame(width: size, height: size)
+            }
+        }
+        .overlay(
+            Circle()
+                .strokeBorder(Color.auraStroke, lineWidth: 0.7)
+        )
+    }
+}
+
 struct PlaylistArtwork: View {
     let playlist: Playlist
     var size: CGFloat = 180

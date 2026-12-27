@@ -6,6 +6,39 @@ import UIKit
 import Foundation
 import Observation
 
+enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
+    case system
+    case zhHans
+    case en
+
+    var id: String { rawValue }
+
+    func title(isEnglish: Bool) -> String {
+        switch self {
+        case .system: return isEnglish ? "System" : "跟随系统"
+        case .zhHans: return "简体中文"
+        case .en: return "English"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .system: return "globe"
+        case .zhHans: return "character.book.closed"
+        case .en: return "a.circle"
+        }
+    }
+
+    var resolvesToEnglish: Bool {
+        switch self {
+        case .en: return true
+        case .zhHans: return false
+        case .system:
+            let preferred = Locale.preferredLanguages.first?.lowercased() ?? "zh"
+            return preferred.hasPrefix("en")
+        }
+    }
+}
 
 enum AppearanceMode: String, CaseIterable, Identifiable, Sendable {
     case system
@@ -15,10 +48,14 @@ enum AppearanceMode: String, CaseIterable, Identifiable, Sendable {
     var id: String { rawValue }
 
     var title: String {
+        title(isEnglish: false)
+    }
+
+    func title(isEnglish: Bool) -> String {
         switch self {
-        case .system: return "跟随系统"
-        case .light: return "浅色"
-        case .dark: return "深色"
+        case .system: return isEnglish ? "System" : "跟随系统"
+        case .light: return isEnglish ? "Light" : "浅色"
+        case .dark: return isEnglish ? "Dark" : "深色"
         }
     }
 
@@ -39,11 +76,6 @@ enum AppearanceMode: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// Applies the appearance through `NSApp.appearance` as the single source of
-    /// truth. Avoid pairing this with SwiftUI's `.preferredColorScheme(_:)`: on
-    /// macOS, returning `.preferredColorScheme` from `.light`/`.dark` back to
-    /// `nil` leaves `@Environment(\.colorScheme)` stuck on the previous scheme
-    /// instead of syncing with the system appearance.
     @MainActor
     func applyToAppKit() {
         let app = NSApp ?? NSApplication.shared
@@ -61,9 +93,6 @@ enum AppearanceMode: String, CaseIterable, Identifiable, Sendable {
         return NSImage(contentsOf: url)
     }()
 
-    /// Uses the official bright glass tile with dark glyph in both appearances.
-    /// Dark Mode changes the surrounding UI, not this logo; never swap in the
-    /// inverted artwork or a dark tile for the Dock icon.
     @MainActor
     static func syncDockIcon(for app: NSApplication? = nil) {
         let resolvedApp = app ?? NSApp ?? NSApplication.shared
@@ -93,15 +122,12 @@ enum AppearanceMode: String, CaseIterable, Identifiable, Sendable {
 #endif
 }
 
-/// User preferences persisted in `UserDefaults`. The AppDelegate reads the
-/// window-closing preference directly, so these keys are shared constants.
+/// User preferences persisted in `UserDefaults`.
 @MainActor
 @Observable
 final class AppSettings {
     static let shared = AppSettings()
 
-    /// Tests launch a second debug instance with an isolated preference domain.
-    /// Normal builds always use the app's standard UserDefaults.
     nonisolated private static func currentDefaults() -> UserDefaults {
 #if DEBUG
         if let suite = ProcessInfo.processInfo.environment["AURA_PREFS_SUITE"],
@@ -119,6 +145,9 @@ final class AppSettings {
     nonisolated static let lyricsTranslationEnabledKey = "opus.lyricsTranslationEnabled"
     nonisolated static let playbackVolumeKey = "opus.playbackVolume"
     nonisolated static let appearanceModeKey = "opus.appearanceMode"
+    nonisolated static let languageKey = "opus.language"
+    nonisolated static let crossfadeEnabledKey = "opus.crossfadeEnabled"
+    nonisolated static let crossfadeDurationKey = "opus.crossfadeDuration"
 
     static let defaultCloseWindowKeepsPlaying = true
     static let defaultImmersiveFullScreenEnabled = true
@@ -127,35 +156,32 @@ final class AppSettings {
     static let defaultLyricsTranslationEnabled = true
     static let defaultPlaybackVolume = 0.78
     nonisolated static let defaultAppearanceMode = AppearanceMode.system
+    nonisolated static let defaultLanguage = AppLanguage.system
+    static let defaultCrossfadeEnabled = true
+    static let defaultCrossfadeDuration = 4.0
 
     @ObservationIgnored private let defaults: UserDefaults
 
-    /// Closing the last window keeps the process (and AVPlayer) alive.
     var closeWindowKeepsPlaying: Bool {
         didSet { defaults.set(closeWindowKeepsPlaying, forKey: Self.closeWindowKeepsPlayingKey) }
     }
 
-    /// Automatically hides Now Playing controls after mouse inactivity in fullscreen.
     var immersiveFullScreenEnabled: Bool {
         didSet { defaults.set(immersiveFullScreenEnabled, forKey: Self.immersiveFullScreenEnabledKey) }
     }
 
-    /// Renders audio-reactive concentric beat ripples behind the vinyl centerpiece.
     var beatRipplesEnabled: Bool {
         didSet { defaults.set(beatRipplesEnabled, forKey: Self.beatRipplesEnabledKey) }
     }
 
-    /// Enables the karaoke sweep and spatial line transitions in lyrics.
     var lyricsMotionEnabled: Bool {
         didSet { defaults.set(lyricsMotionEnabled, forKey: Self.lyricsMotionEnabledKey) }
     }
 
-    /// Shows a matched translation under the original lyric line.
     var lyricsTranslationEnabled: Bool {
         didSet { defaults.set(lyricsTranslationEnabled, forKey: Self.lyricsTranslationEnabledKey) }
     }
 
-    /// Mirrors `PlayerEngine.volume` so the next launch starts at the same level.
     var playbackVolume: Double {
         didSet { defaults.set(min(1, max(0, playbackVolume)), forKey: Self.playbackVolumeKey) }
     }
@@ -165,6 +191,30 @@ final class AppSettings {
             defaults.set(appearanceMode.rawValue, forKey: Self.appearanceModeKey)
             appearanceMode.applyToAppKit()
         }
+    }
+
+    var language: AppLanguage {
+        didSet {
+            defaults.set(language.rawValue, forKey: Self.languageKey)
+        }
+    }
+
+    var crossfadeEnabled: Bool {
+        didSet { defaults.set(crossfadeEnabled, forKey: Self.crossfadeEnabledKey) }
+    }
+
+    var crossfadeDuration: Double {
+        didSet { defaults.set(min(12, max(1, crossfadeDuration)), forKey: Self.crossfadeDurationKey) }
+    }
+
+    /// True when the active language preference resolves to English.
+    var isEnglish: Bool {
+        language.resolvesToEnglish
+    }
+
+    /// Instant runtime bilingual helper so switching language updates all SwiftUI views immediately.
+    func t(_ zh: String, _ en: String) -> String {
+        isEnglish ? en : zh
     }
 
     init(defaults: UserDefaults? = nil) {
@@ -179,10 +229,13 @@ final class AppSettings {
         playbackVolume = min(1, max(0, storedVolume))
         let storedAppearance = store.string(forKey: Self.appearanceModeKey) ?? ""
         appearanceMode = AppearanceMode(rawValue: storedAppearance) ?? Self.defaultAppearanceMode
+        let storedLang = store.string(forKey: Self.languageKey) ?? ""
+        language = AppLanguage(rawValue: storedLang) ?? Self.defaultLanguage
+        crossfadeEnabled = Self.bool(forKey: Self.crossfadeEnabledKey, default: Self.defaultCrossfadeEnabled, in: store)
+        let storedCrossfade = store.object(forKey: Self.crossfadeDurationKey) as? Double ?? Self.defaultCrossfadeDuration
+        crossfadeDuration = min(12, max(1, storedCrossfade))
     }
 
-    /// `UserDefaults.bool(forKey:)` collapses an absent key into `false`; keep
-    /// the intended defaults by checking for an explicit stored value first.
     nonisolated static func bool(forKey key: String, default fallback: Bool, in defaults: UserDefaults? = nil) -> Bool {
         let store = defaults ?? Self.currentDefaults()
         guard store.object(forKey: key) != nil else { return fallback }
@@ -208,5 +261,8 @@ final class AppSettings {
         lyricsTranslationEnabled = Self.defaultLyricsTranslationEnabled
         playbackVolume = Self.defaultPlaybackVolume
         appearanceMode = Self.defaultAppearanceMode
+        language = Self.defaultLanguage
+        crossfadeEnabled = Self.defaultCrossfadeEnabled
+        crossfadeDuration = Self.defaultCrossfadeDuration
     }
 }

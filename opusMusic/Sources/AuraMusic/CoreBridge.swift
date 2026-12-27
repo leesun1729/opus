@@ -220,4 +220,38 @@ final class CoreBridge: @unchecked Sendable {
     func cacheClear(what: String) -> Result<CacheStats, CoreError> {
         call { aura_cache_clear($0, what) }
     }
+
+    // MARK: - Accounts & Discovery
+
+    func accountsState() -> Result<AccountsState, CoreError> {
+        call { aura_accounts_state($0) }
+    }
+
+    func accountQrCreate(platform: String) -> Result<QrLoginStart, CoreError> {
+        call { aura_account_qr_create($0, platform) }
+    }
+
+    func accountQrPoll(platform: String, key: String) -> Result<QrLoginPoll, CoreError> {
+        call { aura_account_qr_poll($0, platform, key) }
+    }
+
+    func accountLoginCookie(platform: String, rawCookie: String) -> Result<AccountProfile, CoreError> {
+        call { aura_account_login_cookie($0, platform, rawCookie) }
+    }
+
+    func accountLogout(platform: String) -> Result<AccountsState, CoreError> {
+        call { aura_account_logout($0, platform) }
+    }
+
+    func accountRefresh(platform: String) -> Result<AccountProfile, CoreError> {
+        call { aura_account_refresh($0, platform) }
+    }
+
+    func discoverHome() -> Result<DiscoveryFeed, CoreError> {
+        call { aura_discover_home($0) }
+    }
+
+    func fetchRemotePlaylist(source: String, playlistId: String) -> Result<RemotePlaylistDetail, CoreError> {
+        call { aura_fetch_remote_playlist($0, source, playlistId) }
+    }
 }

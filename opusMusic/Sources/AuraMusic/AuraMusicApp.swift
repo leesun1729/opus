@@ -156,7 +156,7 @@ struct AuraCommands: Commands {
             }
             .keyboardShortcut("g", modifiers: [.command, .shift])
 
-            Button("收藏当前歌曲") {
+            Button("喜爱当前歌曲") {
                 if let track = model.currentTrack {
                     model.toggleFavorite(track)
                 }
@@ -165,27 +165,31 @@ struct AuraCommands: Commands {
         }
 
         CommandMenu("前往") {
-            Button("现在就听") {
-                model.destination = .home
+            Button("主页") {
+                model.navigate(to: .home)
             }
             .keyboardShortcut("1", modifiers: .command)
 
             Button("搜索") {
-                model.destination = .search
+                model.navigate(to: .search)
             }
             .keyboardShortcut("2", modifiers: .command)
 
-            Button("我的收藏") {
-                model.destination = .favorites
+            Button("喜爱歌曲") {
+                model.navigate(to: .favorites)
             }
             .keyboardShortcut("3", modifiers: .command)
 
             Button("最近播放") {
-                model.destination = .recent
+                model.navigate(to: .recent)
             }
             .keyboardShortcut("4", modifiers: .command)
 
             Divider()
+
+            Button("管理账号…") {
+                model.isAccountSheetPresented = true
+            }
 
             Button("导入歌单…") {
                 model.isImportPresented = true
@@ -195,7 +199,7 @@ struct AuraCommands: Commands {
 
         CommandGroup(replacing: .help) {
             Button("Opus 使用说明") {
-                model.showToast("Opus · Bilibili + LX 音乐源（网易云 / QQ / 酷狗 / 酷我 / 咪咕）· SwiftUI + Rust", icon: "questionmark.circle")
+                model.showToast("Opus · 无损音质与逐字歌词音乐播放器", icon: "questionmark.circle")
             }
         }
 
@@ -214,6 +218,7 @@ final class IOSAppDelegate: NSObject, UIApplicationDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         PlatformAudioSession.configureForPlayback()
+        application.beginReceivingRemoteControlEvents()
         Task { @MainActor in
             AppSettings.currentAppearanceMode().applyToAppKit()
         }

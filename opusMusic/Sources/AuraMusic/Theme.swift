@@ -1,39 +1,46 @@
 import SwiftUI
 
 extension Color {
-    /// Apple Music–style vibrant red-pink accent.
-    static let auraAccent = Color(red: 0.98, green: 0.20, blue: 0.36)
+    /// Apple Music signature crimson-red accent (#FA233B light / #FA2D48 dark).
+    static let auraAccent = Color(red: 250 / 255, green: 35 / 255, blue: 59 / 255)
     static let auraAccentSoft = adaptiveRGBA(
-        light: (0.86, 0.14, 0.28, 1),
-        dark: (1.0, 0.34, 0.48, 1)
+        light: (250 / 255, 35 / 255, 59 / 255, 1),
+        dark: (255 / 255, 55 / 255, 95 / 255, 1)
     )
-    static let auraPink = Color(red: 0.98, green: 0.26, blue: 0.56)
+    static let auraPink = Color(red: 250 / 255, green: 88 / 255, blue: 106 / 255)
     static let auraPurple = Color(red: 0.47, green: 0.33, blue: 0.96)
-    static let auraBlue = Color(red: 0.24, green: 0.52, blue: 1.0)
+    static let auraBlue = Color(red: 0.04, green: 0.52, blue: 1.0)
 
+    /// Crisp Apple Music surface palette: pure white in Light Mode, obsidian black in Dark Mode.
     static let auraBgTop = adaptiveRGBA(
-        light: (0.968, 0.958, 0.972, 1),
-        dark: (0.085, 0.08, 0.105, 1)
+        light: (1.0, 1.0, 1.0, 1),
+        dark: (0.045, 0.045, 0.055, 1)
     )
     static let auraBgBottom = adaptiveRGBA(
-        light: (0.915, 0.905, 0.932, 1),
-        dark: (0.035, 0.03, 0.045, 1)
+        light: (0.985, 0.985, 0.992, 1),
+        dark: (0.015, 0.015, 0.020, 1)
     )
 
     static let auraText = adaptiveRGBA(
-        light: (0.10, 0.09, 0.13, 0.92),
+        light: (0.07, 0.07, 0.09, 0.96),
         dark: (1, 1, 1, 0.96)
     )
-    static let auraSecondary = adaptiveWhite(lightWhite: 0, lightAlpha: 0.60, darkWhite: 1, darkAlpha: 0.58)
-    static let auraTertiary = adaptiveWhite(lightWhite: 0, lightAlpha: 0.42, darkWhite: 1, darkAlpha: 0.38)
-    static let auraHover = adaptiveWhite(lightWhite: 0, lightAlpha: 0.05, darkWhite: 1, darkAlpha: 0.065)
-    static let auraSelection = adaptiveWhite(lightWhite: 0, lightAlpha: 0.075, darkWhite: 1, darkAlpha: 0.11)
-    static let auraSeparator = adaptiveWhite(lightWhite: 0, lightAlpha: 0.08, darkWhite: 1, darkAlpha: 0.075)
-    static let auraStroke = adaptiveWhite(lightWhite: 0, lightAlpha: 0.08, darkWhite: 1, darkAlpha: 0.08)
-    static let auraSurface = adaptiveWhite(lightWhite: 1, lightAlpha: 0.62, darkWhite: 1, darkAlpha: 0.05)
-    static let auraGlassTint = adaptiveWhite(lightWhite: 1, lightAlpha: 0.55, darkWhite: 0, darkAlpha: 0.16)
-    static let auraCardGlassTint = adaptiveWhite(lightWhite: 1, lightAlpha: 0.55, darkWhite: 1, darkAlpha: 0.018)
-    static let auraInputBg = adaptiveWhite(lightWhite: 1, lightAlpha: 0.88, darkWhite: 0, darkAlpha: 0.28)
+    static let auraSecondary = adaptiveWhite(lightWhite: 0, lightAlpha: 0.56, darkWhite: 1, darkAlpha: 0.58)
+    static let auraTertiary = adaptiveWhite(lightWhite: 0, lightAlpha: 0.38, darkWhite: 1, darkAlpha: 0.36)
+    static let auraHover = adaptiveWhite(lightWhite: 0, lightAlpha: 0.045, darkWhite: 1, darkAlpha: 0.07)
+    static let auraSelection = adaptiveWhite(lightWhite: 0, lightAlpha: 0.075, darkWhite: 1, darkAlpha: 0.12)
+    static let auraSeparator = adaptiveWhite(lightWhite: 0, lightAlpha: 0.08, darkWhite: 1, darkAlpha: 0.09)
+    static let auraStroke = adaptiveWhite(lightWhite: 0, lightAlpha: 0.075, darkWhite: 1, darkAlpha: 0.10)
+    static let auraSurface = adaptiveRGBA(
+        light: (0.955, 0.955, 0.968, 1),
+        dark: (0.11, 0.11, 0.12, 1)
+    )
+    static let auraGlassTint = Color.clear
+    static let auraCardGlassTint = Color.clear
+    static let auraInputBg = adaptiveRGBA(
+        light: (0.935, 0.935, 0.95, 1),
+        dark: (0.13, 0.13, 0.145, 1)
+    )
     static let auraWarningText = adaptiveRGBA(
         light: (0.72, 0.40, 0.04, 1),
         dark: (1.0, 0.82, 0.45, 1)
@@ -78,7 +85,8 @@ extension Font {
 
 // MARK: - Backgrounds
 
-/// Deep dark gradient with soft red/indigo glow, used behind every screen.
+/// Crisp Apple Music editorial canvas: pure bright surface in Light Mode and
+/// deep obsidian canvas in Dark Mode with only a whisper of ambient depth.
 struct AmbientBackground: View {
     @Environment(\.colorScheme) private var colorScheme
     var accent: Color? = nil
@@ -88,80 +96,113 @@ struct AmbientBackground: View {
         ZStack {
             LinearGradient(
                 colors: [.auraBgTop, .auraBgBottom],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
+                startPoint: .top,
+                endPoint: .bottom
             )
-            RadialGradient(
-                colors: [(accent ?? .auraAccent).opacity((colorScheme == .dark ? 0.20 : 0.14) * intensity), .clear],
-                center: .topTrailing,
-                startRadius: 10,
-                endRadius: 760
-            )
-            RadialGradient(
-                colors: [Color.auraPurple.opacity((colorScheme == .dark ? 0.15 : 0.09) * intensity), .clear],
-                center: .bottomLeading,
-                startRadius: 10,
-                endRadius: 700
-            )
+            if colorScheme == .dark {
+                RadialGradient(
+                    colors: [(accent ?? .auraAccent).opacity(0.08 * intensity), .clear],
+                    center: .topTrailing,
+                    startRadius: 20,
+                    endRadius: 680
+                )
+            }
         }
         .ignoresSafeArea()
     }
 }
 
-/// A vivid, full-bleed blurred artwork backdrop in the style of Apple Music's
-/// Now Playing screen.
+/// Apple Music–faithful animated fluid album-artwork mesh backdrop.
+///
+/// Renders multiple slowly drifting, rotated layers of the pre-blurred album
+/// cover with rich saturation and contrast-safe dark scrim so white typography,
+/// frosted glass controls, and luminous AMLL karaoke lyrics stay vivid and
+/// legible in both Light Mode and Dark Mode (matching Apple Music macOS & iOS).
 struct ArtworkBackdrop: View {
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let image: PlatformImage?
+    var isPlaying: Bool = true
 
-    private var isDark: Bool { colorScheme == .dark }
+    private var shouldAnimate: Bool { isPlaying && !reduceMotion }
 
     var body: some View {
         ZStack {
-            (isDark ? Color(red: 0.045, green: 0.04, blue: 0.06) : Color(red: 0.95, green: 0.935, blue: 0.96))
+            Color(red: 0.06, green: 0.055, blue: 0.08)
+
             if let image {
-                Color.clear
-                    .overlay {
-                        // Image is already pre-blurred in ArtworkStore so the GPU
-                        // only performs a single bilinear texture sample per pixel.
-                        Image(platformImage: image)
-                            .resizable()
-                            .scaledToFill()
-                            .scaleEffect(1.12)
-                            .saturation(isDark ? 1.4 : 1.2)
-                            .brightness(isDark ? -0.04 : 0.06)
-                            .opacity(isDark ? 0.92 : 0.55)
+                TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !shouldAnimate)) { context in
+                    let t = shouldAnimate ? context.date.timeIntervalSinceReferenceDate : 0.0
+                    let driftA = sin(t * 0.14) * 52
+                    let driftB = cos(t * 0.11) * 44
+                    let rotA = sin(t * 0.07) * 14
+                    let rotB = cos(t * 0.09) * 18
+
+                    ZStack {
+                        // Primary saturated album wash filling the full viewport
+                        Color.clear
+                            .overlay {
+                                Image(platformImage: image)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .scaleEffect(1.32)
+                                    .rotationEffect(.degrees(rotA))
+                                    .offset(x: driftA * 0.45, y: driftB * 0.35)
+                                    .saturation(1.65)
+                                    .brightness(-0.08)
+                            }
+                            .clipped()
+
+                        // Counter-rotating luminous color orb for organic Apple Music fluid flow
+                        Color.clear
+                            .overlay {
+                                Image(platformImage: image)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .scaleEffect(1.55)
+                                    .rotationEffect(.degrees(135 + rotB))
+                                    .offset(x: -driftB * 0.65, y: driftA * 0.55)
+                                    .saturation(1.85)
+                                    .opacity(0.46)
+                                    .blendMode(.screen)
+                            }
+                            .clipped()
+
+                        // Deep chromatic base anchor
+                        Color.clear
+                            .overlay {
+                                Image(platformImage: image)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .scaleEffect(1.42)
+                                    .rotationEffect(.degrees(-70 + rotA * 0.6))
+                                    .offset(x: driftB * 0.3, y: -driftA * 0.4)
+                                    .saturation(1.5)
+                                    .opacity(0.38)
+                                    .blendMode(.multiply)
+                            }
+                            .clipped()
                     }
-                    .clipped()
-                if isDark {
-                    LinearGradient(
-                        stops: [
-                            .init(color: Color.black.opacity(0.30), location: 0.0),
-                            .init(color: Color.black.opacity(0.06), location: 0.32),
-                            .init(color: Color.black.opacity(0.16), location: 0.62),
-                            .init(color: Color.black.opacity(0.62), location: 1.0),
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                } else {
-                    // Pastel white veil lets dark lyrics and controls stay legible over artwork tint.
-                    LinearGradient(
-                        stops: [
-                            .init(color: Color.white.opacity(0.74), location: 0.0),
-                            .init(color: Color.white.opacity(0.80), location: 0.35),
-                            .init(color: Color.white.opacity(0.84), location: 0.70),
-                            .init(color: Color.white.opacity(0.90), location: 1.0),
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
                 }
+
+                // Contrast-preserving atmospheric scrim ensuring pure-white controls
+                // & lyrics remain crisp even on predominantly white album sleeves.
+                LinearGradient(
+                    stops: [
+                        .init(color: Color.black.opacity(0.38), location: 0.0),
+                        .init(color: Color.black.opacity(0.24), location: 0.35),
+                        .init(color: Color.black.opacity(0.32), location: 0.70),
+                        .init(color: Color.black.opacity(0.56), location: 1.0),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
             } else {
                 LinearGradient(
-                    colors: isDark
-                        ? [Color(red: 0.26, green: 0.12, blue: 0.22), Color(red: 0.07, green: 0.05, blue: 0.10)]
-                        : [Color(red: 0.96, green: 0.90, blue: 0.93), Color(red: 0.92, green: 0.91, blue: 0.97)],
+                    colors: [
+                        Color(red: 0.30, green: 0.11, blue: 0.22),
+                        Color(red: 0.12, green: 0.08, blue: 0.18),
+                        Color(red: 0.05, green: 0.05, blue: 0.09),
+                    ],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
@@ -174,7 +215,7 @@ struct ArtworkBackdrop: View {
 // MARK: - Glass helpers
 
 extension View {
-    /// Applies a Liquid Glass surface with the given corner radius.
+    /// System-native Liquid Glass surface that follows macOS/iOS transparency preferences.
     @ViewBuilder
     func auraGlass(cornerRadius: CGFloat = 24, tint: Color? = nil, interactive: Bool = false) -> some View {
         if let tint {

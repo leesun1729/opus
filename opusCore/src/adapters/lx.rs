@@ -647,14 +647,13 @@ impl LxMusic {
         }
         let mut pending = 0usize;
 
-        // HYW stays opportunistic: one bounded request in parallel, never a
-        // sequence of quality retries ahead of the direct sources.
+        // HYW stays opportunistic: request lossless FLAC first with a bounded timeout.
         {
             let lx = Arc::clone(self);
             let tr = track.clone();
             let plat = platform.clone();
             spawn_provider(tx.clone(), "HYW", move || {
-                let params = hyw_params(&tr, &plat, "320k");
+                let params = hyw_params(&tr, &plat, "flac");
                 match lx.hyw_once(&params, Duration::from_secs(4)) {
                     Ok(stream) => (vec![stream], Vec::new()),
                     Err(error) => (Vec::new(), vec![format!("HYW: {error}")]),
@@ -688,13 +687,21 @@ impl LxMusic {
             _ => {}
         }
 
-        // Cross-source recovery uses metadata already in the queue. Matching is
-        // deliberately strict: an unrelated cover is worse than an honest error.
-        if platform != "qq" && !track.title.trim().is_empty() {
-            let lx = Arc::clone(self);
-            let tr = track.clone();
-            spawn_provider(tx.clone(), "QQ跨源", move || lx.qq_cross_source_candidates(&tr));
-            pending += 1;
+        // Cross-source recovery uses metadata already in the queue. When
+        // aggregated search already fused a direct QQ songmid hint, resolve it
+        // directly (unlocking Hi-Res / FLAC without an extra search hop).
+        let hints = crate::model::TrackHints::parse(track.extra.as_deref());
+        if platform != "qq" {
+            if let Some(mid) = hints.qq_mid.filter(|m| !m.trim().is_empty()) {
+                let lx = Arc::clone(self);
+                spawn_provider(tx.clone(), "QQ跨源", move || lx.resolve_qq_fast(&mid));
+                pending += 1;
+            } else if !track.title.trim().is_empty() {
+                let lx = Arc::clone(self);
+                let tr = track.clone();
+                spawn_provider(tx.clone(), "QQ跨源", move || lx.qq_cross_source_candidates(&tr));
+                pending += 1;
+            }
         }
 
         // Last-resort keyword relay for platforms whose own direct links are
@@ -781,9 +788,10 @@ impl LxMusic {
         })
     }
 
-    /// Race the two QQ URL services instead of paying each one's timeout in
-    /// sequence. The first non-empty candidate list wins; failed workers are
-    /// detached and their late sends are ignored.
+    /// Race `vkeys` (Hi-Res / Lossless FLAC + 320k) and `xunhuisi` (320k backup).
+    /// Returns immediately when a lossless/Hi-Res stream arrives; if `xunhuisi`'s
+    /// 320k finishes slightly earlier, waits briefly for `vkeys` so Hi-Res / FLAC
+    /// is never discarded by a 30ms API race.
     fn resolve_qq_fast(self: &Arc<Self>, mid: &str) -> (Vec<LxStream>, Vec<String>) {
         let (tx, rx) = mpsc::channel();
         {
@@ -798,73 +806,151 @@ impl LxMusic {
         }
         drop(tx);
         let mut errors = Vec::new();
-        for _ in 0..2 {
-            match rx.recv_timeout(Duration::from_secs(9)) {
+        let mut lossy_candidates: Vec<LxStream> = Vec::new();
+        for i in 0..2 {
+            let wait = if !lossy_candidates.is_empty() {
+                Duration::from_secs(3)
+            } else {
+                Duration::from_secs(8)
+            };
+            match rx.recv_timeout(wait) {
                 Ok(ResolveEvent::Provider(outcome)) => {
                     let ProviderOutcome { candidates, errors: worker_errors, .. } = outcome;
                     errors.extend(worker_errors);
-                    if !candidates.is_empty() {
+                    if candidates.iter().any(is_lossless_stream) {
                         return (candidates, errors);
+                    }
+                    if !candidates.is_empty() && lossy_candidates.is_empty() {
+                        lossy_candidates = candidates;
+                        if i == 1 {
+                            break;
+                        }
                     }
                 }
                 Ok(_) => {}
                 Err(_) => {
-                    errors.push("QQ 音乐备用源响应超时".into());
+                    if lossy_candidates.is_empty() {
+                        errors.push("QQ 音乐备用源响应超时".into());
+                    }
                     break;
                 }
             }
         }
-        (Vec::new(), errors)
+        (lossy_candidates, errors)
     }
 
+    /// Query vkeys for Hi-Res / Lossless FLAC and 320k fallback in parallel so
+    /// lossless tiers are discovered in ~0.35s without sequential round-trips.
     fn vkeys_candidates(&self, mid: &str) -> (Vec<LxStream>, Vec<String>) {
+        // Quality codes on api.vkeys.cn/music/tencent/song/link:
+        //   10 = SQ Lossless / Hi-Res FLAC (25–53 MB, broadest availability & fast download),
+        //   11 = Hi-Res 24-bit FLAC, 13 = Spatial/Lossless FLAC, 8 = 320k MP3, 6 = 128k MP3.
+        let tiers: [(&str, &str); 4] = [
+            ("10", "FLAC 无损"),
+            ("11", "Hi-Res"),
+            ("13", "FLAC 无损"),
+            ("8", "320k"),
+        ];
+        let results: Vec<Result<LxStream, String>> = std::thread::scope(|s| {
+            let handles: Vec<_> = tiers
+                .iter()
+                .map(|&(code_q, label)| {
+                    s.spawn(move || self.vkeys_once(mid, code_q, label))
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap_or_else(|_| Err("vkeys worker panic".into())))
+                .collect()
+        });
+
         let mut out = Vec::new();
         let mut errs = Vec::new();
-        for (code_q, label) in [("8", "320k"), ("6", "128k")] {
-            let attempt = self
-                .client
-                .get("https://api.vkeys.cn/music/tencent/song/link")
-                .query(&[("mid", mid), ("quality", code_q)])
-                .header("User-Agent", UA_WEB)
-                .header("Accept", "application/json")
-                .timeout(Duration::from_secs(4))
-                .send()
-                .and_then(|r| r.error_for_status())
-                .and_then(|r| r.json::<Value>());
-            match attempt {
-                Ok(v) => {
-                    let api_code = val_i64(v.get("code").unwrap_or(&Value::Null));
-                    if api_code != 0 {
-                        let msg = val_str(v.get("message").unwrap_or(&Value::Null));
-                        errs.push(format!("vkeys: code {api_code} {msg}"));
-                        continue;
+        let mut lossy_fallback: Option<LxStream> = None;
+        for (idx, res) in results.into_iter().enumerate() {
+            match res {
+                Ok(stream) => {
+                    if idx < 3 {
+                        // Emit only the single best lossless/Hi-Res stream so it gets
+                        // 100% of download bandwidth without competing against a 320k download.
+                        if out.is_empty() {
+                            out.push(stream);
+                        }
+                    } else {
+                        lossy_fallback = Some(stream);
                     }
-                    let data = v.get("data").cloned().unwrap_or(Value::Null);
-                    let mut url = val_str(data.get("url").unwrap_or(&Value::Null));
-                    if url.trim().is_empty() {
-                        url = val_str(data.get("link").unwrap_or(&Value::Null));
-                    }
-                    let url = url.trim().to_string();
-                    if !url.starts_with("http") {
-                        errs.push("vkeys: 未返回音频地址".into());
-                        continue;
-                    }
-                    let kbps = val_str(data.get("kbps").unwrap_or(&Value::Null));
-                    let quality = if kbps.trim().is_empty() { label.to_string() } else { kbps.trim().to_lowercase() };
-                    out.push(LxStream {
-                        format_hint: format_from_url(&url),
-                        bitrate: bitrate_from_quality(&quality),
-                        url,
-                        quality,
-                        source_name: "vkeys".into(),
-                        preview_hint: false,
-                    });
-                    break;
                 }
-                Err(e) => errs.push(format!("vkeys: {e}")),
+                Err(e) => errs.push(e),
+            }
+        }
+        if out.is_empty() {
+            if let Some(s) = lossy_fallback {
+                out.push(s);
+            } else {
+                match self.vkeys_once(mid, "6", "128k") {
+                    Ok(stream) => out.push(stream),
+                    Err(e) => errs.push(e),
+                }
             }
         }
         (out, errs)
+    }
+
+    fn vkeys_once(&self, mid: &str, code_q: &str, fallback_label: &str) -> Result<LxStream, String> {
+        let v: Value = self
+            .client
+            .get("https://api.vkeys.cn/music/tencent/song/link")
+            .query(&[("mid", mid), ("quality", code_q)])
+            .header("User-Agent", UA_WEB)
+            .header("Accept", "application/json")
+            .timeout(Duration::from_secs(4))
+            .send()
+            .and_then(|r| r.error_for_status())
+            .and_then(|r| r.json::<Value>())
+            .map_err(|e| format!("vkeys(q={code_q}): {e}"))?;
+
+        let api_code = val_i64(v.get("code").unwrap_or(&Value::Null));
+        if api_code != 0 {
+            let msg = val_str(v.get("message").unwrap_or(&Value::Null));
+            return Err(format!("vkeys(q={code_q}): code {api_code} {msg}"));
+        }
+        let data = v.get("data").cloned().unwrap_or(Value::Null);
+        let mut url = val_str(data.get("url").unwrap_or(&Value::Null));
+        if url.trim().is_empty() {
+            url = val_str(data.get("link").unwrap_or(&Value::Null));
+        }
+        let url = url.trim().to_string();
+        if !url.starts_with("http") {
+            return Err(format!("vkeys(q={code_q}): 未返回音频地址"));
+        }
+        let kbps_str = val_str(data.get("kbps").unwrap_or(&Value::Null)).trim().to_lowercase();
+        let bitrate = bitrate_from_quality(&kbps_str);
+        // When a track lacks a requested Hi-Res/FLAC master, vkeys returns `kbps: "0kbps"`
+        // with a dead 404 URL; reject those immediately so the next valid tier wins.
+        if (code_q == "11" || code_q == "10" || code_q == "13")
+            && (kbps_str == "0kbps" || kbps_str == "0k" || bitrate == Some(0))
+        {
+            return Err(format!("vkeys(q={code_q}): 无此母带文件"));
+        }
+        let kbps_num = bitrate.map(|b| if b > 10_000 { b / 1000 } else { b }).unwrap_or(0);
+        let fmt = format_from_url(&url);
+        let quality = if code_q == "11" || kbps_num >= 1411 {
+            "Hi-Res".to_string()
+        } else if fmt == "flac" || code_q == "10" || code_q == "13" || kbps_num >= 700 {
+            "FLAC 无损".to_string()
+        } else if !kbps_str.is_empty() {
+            kbps_str
+        } else {
+            fallback_label.to_string()
+        };
+        Ok(LxStream {
+            format_hint: fmt,
+            bitrate,
+            url,
+            quality,
+            source_name: "vkeys".into(),
+            preview_hint: false,
+        })
     }
 
     fn xunhuisi_candidates(&self, mid: &str) -> (Vec<LxStream>, Vec<String>) {
@@ -1077,6 +1163,25 @@ impl LxMusic {
     }
 }
 
+/// Returns true if a stream candidate represents Lossless FLAC or Hi-Res audio.
+pub fn is_lossless_stream(stream: &LxStream) -> bool {
+    let fmt = stream.format_hint.to_lowercase();
+    let q = stream.quality.to_lowercase();
+    let kbps = stream
+        .bitrate
+        .map(|b| if b > 10_000 { b / 1000 } else { b })
+        .unwrap_or(0);
+    fmt == "flac"
+        || fmt == "wav"
+        || fmt == "alac"
+        || q.contains("hi-res")
+        || q.contains("hires")
+        || q.contains("无损")
+        || q.contains("lossless")
+        || q.contains("flac")
+        || kbps >= 700
+}
+
 /// Run one provider on a detached thread. Sends are best-effort because the
 /// core may already have selected a winner and dropped its receiver.
 fn spawn_provider<F>(tx: mpsc::Sender<ResolveEvent>, source: &'static str, work: F)
@@ -1175,8 +1280,9 @@ fn hyw_params(track: &Track, platform: &str, quality: &str) -> Vec<(&'static str
         "wy" => p.push(("songmid", id.to_string())),
         "tx" => {
             p.push(("songmid", id.to_string()));
-            let media = track
-                .extra
+            let hints = crate::model::TrackHints::parse(track.extra.as_deref());
+            let media = hints
+                .raw
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
@@ -1185,7 +1291,8 @@ fn hyw_params(track: &Track, platform: &str, quality: &str) -> Vec<(&'static str
         }
         "kg" => {
             p.push(("hash", id.to_string()));
-            if let Some(album_id) = track.extra.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let hints = crate::model::TrackHints::parse(track.extra.as_deref());
+            if let Some(album_id) = hints.raw.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                 p.push(("albumId", album_id.to_string()));
             }
         }

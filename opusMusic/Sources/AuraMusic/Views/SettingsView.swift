@@ -21,9 +21,12 @@ struct SettingsView: View {
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 30) {
+            VStack(alignment: .leading, spacing: 28) {
+                DetailBackHeaderBar()
                 header
+                accountsSection
                 appearanceSection
+                languageSection
                 playbackSection
                 lyricsSection
                 storageSection
@@ -31,15 +34,18 @@ struct SettingsView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, isCompact ? 18 : 34)
-            .padding(.top, isCompact ? 18 : 34)
+            .padding(.top, isCompact ? 14 : 42)
             .padding(.bottom, isCompact ? 172 : 140)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .alert("恢复默认设置？", isPresented: $showsResetConfirmation) {
-            Button("取消", role: .cancel) {}
-            Button("恢复默认", role: .destructive) { restoreDefaults() }
+        .alert(settings.t("恢复默认设置？", "Reset Settings?"), isPresented: $showsResetConfirmation) {
+            Button(settings.t("取消", "Cancel"), role: .cancel) {}
+            Button(settings.t("恢复默认", "Reset"), role: .destructive) { restoreDefaults() }
         } message: {
-            Text("外观、音量、窗口行为、歌词动画和翻译会恢复为初始值。歌单和本地缓存不受影响。")
+            Text(settings.t(
+                "外观、语言、歌曲过渡、音量、窗口行为、歌词动画和翻译会恢复为初始值。歌单、账号和本地缓存不受影响。",
+                "Appearance, language, crossfade, volume, window behavior, lyrics motion and translation will reset. Playlists, accounts, and caches are kept."
+            ))
         }
         .onAppear { model.refreshCacheStats() }
     }
@@ -49,27 +55,26 @@ struct SettingsView: View {
     private var header: some View {
         HStack(alignment: .top, spacing: 20) {
             VStack(alignment: .leading, spacing: 7) {
-                Text("PREFERENCES")
+                Text("ACCOUNT & PREFERENCES")
                     .font(.system(size: 10.5, weight: .bold))
                     .tracking(2.0)
                     .foregroundStyle(Color.auraAccentSoft)
-                Text("设置")
-                    .font(.system(size: 38, weight: .heavy))
+                Text(settings.t("账号与设置", "Account & Settings"))
+                    .font(.system(size: 36, weight: .heavy))
                     .foregroundStyle(Color.auraText)
-                Text("调整外观、播放、歌词与本地存储。更改会立即生效并自动保存。")
+                Text(settings.t("管理网易云 / 酷狗音乐账号并调整外观、语言、歌曲过渡、歌词与缓存。更改自动保存。", "Manage NetEase & Kugou accounts and customize appearance, language, crossfade, lyrics, and storage."))
                     .font(.aura(13.5))
                     .foregroundStyle(Color.auraSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 12)
-            Label("自动保存", systemImage: "checkmark.circle.fill")
+            Label(settings.t("自动保存", "Auto-Saved"), systemImage: "checkmark.circle.fill")
                 .font(.aura(11.5, .semibold))
                 .foregroundStyle(Color.auraText.opacity(0.72))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
-                .auraGlassCapsule(tint: Color.auraSurface)
+                .auraGlassCapsule()
                 .padding(.top, 6)
-                .accessibilityLabel("设置自动保存")
         }
     }
 
@@ -79,28 +84,158 @@ struct SettingsView: View {
             .foregroundStyle(Color.auraText)
     }
 
+    // MARK: - Accounts
+
+    private var accountsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle(settings.t("账号与云端同步", "Accounts & Cloud Sync"))
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 14) {
+                    AccountAvatarView(profile: model.accounts.primaryProfile, size: 46)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(model.accounts.loggedInCount > 0
+                            ? settings.t("已连接 \(model.accounts.loggedInCount) 个音乐平台账号", "\(model.accounts.loggedInCount) Connected Account(s)")
+                            : settings.t("登录网易云音乐 / 酷狗音乐", "Sign in to NetEase / Kugou"))
+                            .font(.aura(14.5, .semibold))
+                            .foregroundStyle(Color.auraText)
+                        Text(accountsSummarySubtitle)
+                            .font(.aura(12))
+                            .foregroundStyle(Color.auraSecondary)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 10)
+                    Button {
+                        model.isAccountSheetPresented = true
+                    } label: {
+                        Label(
+                            model.accounts.loggedInCount > 0 ? settings.t("管理账号", "Manage") : settings.t("立即登录", "Sign In"),
+                            systemImage: "person.crop.circle.badge.plus"
+                        )
+                    }
+                    .buttonStyle(AccentPillButtonStyle(prominent: model.accounts.loggedInCount == 0))
+                }
+
+                HStack(spacing: 10) {
+                    accountStatusChip(
+                        platform: settings.t("网易云音乐", "NetEase"),
+                        profile: model.accounts.netease,
+                        tint: Color(red: 0.91, green: 0.16, blue: 0.22)
+                    )
+                    accountStatusChip(
+                        platform: settings.t("酷狗音乐", "Kugou"),
+                        profile: model.accounts.kugou,
+                        tint: Color(red: 0.08, green: 0.50, blue: 0.96)
+                    )
+                }
+            }
+            .padding(18)
+            .auraGlass(cornerRadius: 22)
+            .auraHairline(cornerRadius: 22)
+        }
+    }
+
+    private var accountsSummarySubtitle: String {
+        var parts: [String] = []
+        if let ne = model.accounts.netease {
+            parts.append(settings.t("网易云：\(ne.nickname)", "NetEase: \(ne.nickname)"))
+        }
+        if let kg = model.accounts.kugou {
+            parts.append(settings.t("酷狗：\(kg.nickname)", "Kugou: \(kg.nickname)"))
+        }
+        if parts.isEmpty {
+            return settings.t("同步公开资料、个人歌单与个性化推荐。", "Sync public profiles, personal playlists, and daily mixes.")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func accountStatusChip(platform: String, profile: AccountProfile?, tint: Color) -> some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(profile != nil ? Color.green : Color.auraTertiary.opacity(0.45))
+                .frame(width: 7, height: 7)
+            Text(platform)
+                .font(.aura(12, .semibold))
+                .foregroundStyle(Color.auraText)
+            Text(profile?.nickname ?? settings.t("未登录", "Not signed in"))
+                .font(.aura(12))
+                .foregroundStyle(profile != nil ? tint : Color.auraTertiary)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.primary.opacity(0.04))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.auraStroke, lineWidth: 0.6)
+        )
+    }
+
     // MARK: - Appearance
 
     private var appearanceSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("外观")
+            sectionTitle(settings.t("外观", "Appearance"))
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 12) {
                     ForEach(AppearanceMode.allCases) { mode in
-                        AppearanceModeCard(mode: mode, selected: settings.appearanceMode == mode) {
+                        OptionModeCard(
+                            title: mode.title(isEnglish: settings.isEnglish),
+                            symbol: mode.symbol,
+                            selected: settings.appearanceMode == mode
+                        ) {
                             withAnimation(.easeInOut(duration: 0.2)) {
                                 settings.appearanceMode = mode
                             }
                         }
                     }
                 }
-                Text("默认跟随 macOS 系统外观自动切换；选择浅色或深色后会立即应用到整个窗口、弹窗与歌词配色。")
-                    .font(.aura(12))
-                    .foregroundStyle(Color.auraSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(settings.t(
+                    "默认跟随系统外观与液态玻璃透明度自动同步；切换浅色或深色立即生效。",
+                    "Follows system appearance and Liquid Glass transparency automatically."
+                ))
+                .font(.aura(12))
+                .foregroundStyle(Color.auraSecondary)
+                .fixedSize(horizontal: false, vertical: true)
             }
             .padding(18)
-            .auraGlass(cornerRadius: 22, tint: Color.auraCardGlassTint)
+            .auraGlass(cornerRadius: 22)
+            .auraHairline(cornerRadius: 22)
+        }
+    }
+
+    // MARK: - Language
+
+    private var languageSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle(settings.t("语言偏好", "Language"))
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    ForEach(AppLanguage.allCases) { lang in
+                        OptionModeCard(
+                            title: lang.title(isEnglish: settings.isEnglish),
+                            symbol: lang.symbol,
+                            selected: settings.language == lang
+                        ) {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                settings.language = lang
+                            }
+                        }
+                    }
+                }
+                Text(settings.t(
+                    "切换简体中文或英文后界面会即时刷新，无需重启应用。",
+                    "Switches between Simplified Chinese and English immediately without restarting."
+                ))
+                .font(.aura(12))
+                .foregroundStyle(Color.auraSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(18)
+            .auraGlass(cornerRadius: 22)
             .auraHairline(cornerRadius: 22)
         }
     }
@@ -109,22 +244,58 @@ struct SettingsView: View {
 
     private var playbackSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("播放与窗口")
+            sectionTitle(settings.t("播放与过渡", "Playback & Transitions"))
             VStack(spacing: 0) {
+                SettingsToggleRow(
+                    symbol: "waveform.path.ecg",
+                    tint: .auraAccent,
+                    title: settings.t("歌曲平滑过渡（Crossfade）", "Song Crossfade"),
+                    detail: settings.t(
+                        "在曲目即将结束或切歌时自动等功率淡出上一首、淡入下一首，带来无缝衔接体验。",
+                        "Smoothly fades out the current song while fading in the next track for seamless playback."
+                    ),
+                    isOn: Binding(
+                        get: { settings.crossfadeEnabled },
+                        set: {
+                            settings.crossfadeEnabled = $0
+                            model.syncCrossfadeSettings()
+                        }
+                    )
+                )
+                if settings.crossfadeEnabled {
+                    SettingsRowDivider()
+                    SettingsCrossfadeDurationRow(
+                        duration: Binding(
+                            get: { settings.crossfadeDuration },
+                            set: {
+                                settings.crossfadeDuration = $0
+                                model.syncCrossfadeSettings()
+                            }
+                        ),
+                        isEnglish: settings.isEnglish
+                    )
+                }
+                SettingsRowDivider()
 #if os(macOS)
                 SettingsToggleRow(
                     symbol: "rectangle.on.rectangle",
                     tint: .auraAccent,
-                    title: "关闭窗口后继续播放",
-                    detail: "关闭最后一个窗口后，音乐仍在后台播放。点按程序坞中的 Opus 图标可重新打开窗口。",
+                    title: settings.t("关闭窗口后继续播放", "Keep Playing After Closing Window"),
+                    detail: settings.t(
+                        "关闭最后一个窗口后，音乐仍在后台播放。点按程序坞中的 Opus 图标可重新打开窗口。",
+                        "Music keeps playing in the background when you close the window. Click Opus in the Dock to reopen."
+                    ),
                     isOn: boolBinding(\.closeWindowKeepsPlaying)
                 )
                 SettingsRowDivider()
                 SettingsToggleRow(
                     symbol: "viewfinder",
                     tint: .auraPurple,
-                    title: "全屏沉浸模式",
-                    detail: "按 F 进入全屏播放页且鼠标无操作 3 秒后，自动隐藏按钮与光标；移动鼠标或退出全屏即刻恢复。",
+                    title: settings.t("全屏沉浸模式", "Fullscreen Immersive Mode"),
+                    detail: settings.t(
+                        "按 F 进入全屏播放页且鼠标无操作 3 秒后，自动隐藏按钮与光标；移动鼠标即刻恢复。",
+                        "Automatically hides controls and cursor after 3 seconds of idle time in fullscreen Now Playing (F)."
+                    ),
                     isOn: boolBinding(\.immersiveFullScreenEnabled)
                 )
                 SettingsRowDivider()
@@ -132,16 +303,19 @@ struct SettingsView: View {
                 SettingsToggleRow(
                     symbol: "water.waves",
                     tint: .auraBlue,
-                    title: "黑胶节拍水波纹",
-                    detail: "隐藏歌词进入黑胶页面时，随音频低频鼓点从中心向外扩散水波纹；关闭后仅保留柔和背景。",
+                    title: settings.t("黑胶节拍水波纹", "Vinyl Beat Ripples"),
+                    detail: settings.t(
+                        "隐藏歌词进入黑胶页面时，随音频低频鼓点从中心向外扩散水波纹；关闭后仅保留柔和背景。",
+                        "Radiates audio-reactive ripples behind the vinyl record when lyrics are hidden."
+                    ),
                     isOn: boolBinding(\.beatRipplesEnabled)
                 )
 #if os(macOS)
                 SettingsRowDivider()
-                SettingsVolumeRow(volume: volumeBinding)
+                SettingsVolumeRow(volume: volumeBinding, isEnglish: settings.isEnglish)
 #endif
             }
-            .auraGlass(cornerRadius: 22, tint: Color.auraCardGlassTint)
+            .auraGlass(cornerRadius: 22)
             .auraHairline(cornerRadius: 22)
         }
     }
@@ -150,7 +324,7 @@ struct SettingsView: View {
 
     private var lyricsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("动态歌词")
+            sectionTitle(settings.t("动态歌词", "Dynamic Lyrics"))
             VStack(spacing: 0) {
                 SettingsLyricsPreview()
                     .frame(height: 224)
@@ -162,20 +336,26 @@ struct SettingsView: View {
                 SettingsToggleRow(
                     symbol: "waveform",
                     tint: .auraPink,
-                    title: "歌词动态效果",
-                    detail: "逐词/逐字跟随真实词时间扫光，长音带放大与辉光，非焦点行带柔和模糊。关闭后仅按进度静态高亮。",
+                    title: settings.t("歌词动态效果", "Animated Lyrics"),
+                    detail: settings.t(
+                        "逐词/逐字跟随真实词时间扫光，长音带放大与辉光，非焦点行带柔和模糊。关闭后仅按进度静态高亮。",
+                        "Word-by-word karaoke sweep, long-syllable emphasis, and spatial depth blur."
+                    ),
                     isOn: boolBinding(\.lyricsMotionEnabled)
                 )
                 SettingsRowDivider()
                 SettingsToggleRow(
                     symbol: "text.bubble.fill",
                     tint: .auraPurple,
-                    title: "显示歌词翻译",
-                    detail: "当歌词源提供译文时，在对应原句下方显示译文。",
+                    title: settings.t("显示歌词翻译", "Show Translations"),
+                    detail: settings.t(
+                        "当歌词源提供译文时，在对应原句下方显示译文。",
+                        "Displays matched lyric translations below original lines when available."
+                    ),
                     isOn: boolBinding(\.lyricsTranslationEnabled)
                 )
             }
-            .auraGlass(cornerRadius: 22, tint: Color.auraCardGlassTint)
+            .auraGlass(cornerRadius: 22)
             .auraHairline(cornerRadius: 22)
 
             if reduceMotion {
@@ -197,11 +377,11 @@ struct SettingsView: View {
         let total = audioBytes + coverBytes
         let files = (stats?.audioFiles ?? 0) + (stats?.coverFiles ?? 0)
         return VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("本地存储")
+            sectionTitle(settings.t("本地存储", "Local Storage"))
             VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .bottom, spacing: 16) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("缓存占用")
+                        Text(settings.t("缓存占用", "Cache Size"))
                             .font(.aura(12, .medium))
                             .foregroundStyle(Color.auraSecondary)
                         Text(stats == nil ? "—" : Fmt.bytes(total))
@@ -321,7 +501,7 @@ struct SettingsView: View {
                 }
             }
             .padding(20)
-            .auraGlass(cornerRadius: 22, tint: Color.auraCardGlassTint)
+            .auraGlass(cornerRadius: 22)
             .auraHairline(cornerRadius: 22)
         }
     }
@@ -344,7 +524,7 @@ struct SettingsView: View {
             Button {
                 showsResetConfirmation = true
             } label: {
-                Label("恢复默认设置", systemImage: "arrow.counterclockwise")
+                Label(settings.t("恢复默认设置", "Reset Settings"), systemImage: "arrow.counterclockwise")
             }
             .buttonStyle(AccentPillButtonStyle(prominent: false))
             .help("恢复外观、音量、窗口行为和歌词选项的默认值")
@@ -370,16 +550,16 @@ struct SettingsView: View {
     }
 
     private var appVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.3.0"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.6.0"
     }
 
     private func restoreDefaults() {
         withAnimation(.easeInOut(duration: 0.2)) {
             settings.restoreDefaults()
-            // `engine.onVolumeChanged` mirrors this write back into AppSettings.
+            model.syncCrossfadeSettings()
             model.engine.volume = AppSettings.defaultPlaybackVolume
         }
-        model.showToast("已恢复默认设置", icon: "arrow.counterclockwise")
+        model.showToast(settings.t("已恢复默认设置", "Settings Restored"), icon: "arrow.counterclockwise")
     }
 }
 
@@ -412,8 +592,9 @@ private struct SettingsIconTile: View {
     }
 }
 
-private struct AppearanceModeCard: View {
-    let mode: AppearanceMode
+private struct OptionModeCard: View {
+    let title: String
+    let symbol: String
     let selected: Bool
     let action: () -> Void
 
@@ -422,10 +603,10 @@ private struct AppearanceModeCard: View {
     var body: some View {
         Button(action: action) {
             VStack(spacing: 8) {
-                Image(systemName: mode.symbol)
+                Image(systemName: symbol)
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(selected ? Color.auraAccentSoft : Color.auraSecondary)
-                Text(mode.title)
+                Text(title)
                     .font(.aura(13, .semibold))
                     .foregroundStyle(selected ? Color.auraAccentSoft : Color.auraText)
             }
@@ -444,6 +625,37 @@ private struct AppearanceModeCard: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct SettingsCrossfadeDurationRow: View {
+    @Binding var duration: Double
+    let isEnglish: Bool
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 14) {
+            SettingsIconTile(symbol: "timer", tint: .auraPink)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(isEnglish ? "Crossfade Duration" : "过渡时长")
+                    .font(.aura(14, .semibold))
+                    .foregroundStyle(Color.auraText)
+                Text(isEnglish ? "Overlap length between tracks (1–12s)." : "相邻歌曲交叉淡入淡出的重叠秒数（1–12 秒）。")
+                    .font(.aura(12))
+                    .foregroundStyle(Color.auraSecondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 9) {
+                Slider(value: $duration, in: 1...12, step: 1)
+                    .frame(width: 140)
+                    .tint(.auraAccent)
+                Text(isEnglish ? "\(Int(duration.rounded()))s" : "\(Int(duration.rounded())) 秒")
+                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(Color.auraText.opacity(0.88))
+                    .frame(width: 40, alignment: .trailing)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
     }
 }
 
@@ -481,6 +693,7 @@ private struct SettingsToggleRow: View {
 
 private struct SettingsVolumeRow: View {
     @Binding var volume: Double
+    var isEnglish: Bool = false
 
     private var percentText: String {
         "\(Int((min(1, max(0, volume)) * 100).rounded()))%"
@@ -493,10 +706,10 @@ private struct SettingsVolumeRow: View {
                 tint: .auraBlue
             )
             VStack(alignment: .leading, spacing: 3) {
-                Text("播放音量")
+                Text(isEnglish ? "Playback Volume" : "播放音量")
                     .font(.aura(14, .semibold))
                     .foregroundStyle(Color.auraText)
-                Text("下次打开时沿用上次的音量。")
+                Text(isEnglish ? "Saved automatically across launches." : "下次打开时沿用上次的音量。")
                     .font(.aura(12))
                     .foregroundStyle(Color.auraSecondary)
             }

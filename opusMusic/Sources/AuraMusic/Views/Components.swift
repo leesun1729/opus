@@ -68,6 +68,75 @@ struct IconButton: View {
     }
 }
 
+/// Unified Apple Music 26 Favorite Star button used across track rows,
+/// home shelves, floating player bar, and Now Playing screen.
+struct FavoriteStarButton: View {
+    enum Style {
+        case row
+        case glassPill
+        case darkCircle
+    }
+
+    let isFavorite: Bool
+    var style: Style = .row
+    var size: CGFloat = 28
+    var helpText: String = ""
+    let action: () -> Void
+
+    @AuraState private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: isFavorite ? "star.fill" : "star")
+                .font(.system(size: iconSize, weight: .semibold))
+                .foregroundStyle(foregroundColor)
+                .symbolEffect(.bounce, value: isFavorite)
+                .frame(width: size, height: size)
+                .background(backgroundShape)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.14), value: hovering)
+        .animation(.spring(response: 0.24, dampingFraction: 0.72), value: isFavorite)
+        .help(helpText)
+    }
+
+    private var iconSize: CGFloat {
+        switch style {
+        case .row: return 13
+        case .glassPill: return 12.5
+        case .darkCircle: return 14
+        }
+    }
+
+    private var foregroundColor: Color {
+        switch style {
+        case .row:
+            return isFavorite ? Color.auraText : Color.auraSecondary.opacity(hovering ? 1.0 : 0.72)
+        case .glassPill:
+            return isFavorite ? Color.auraText : Color.auraText.opacity(hovering ? 0.96 : 0.68)
+        case .darkCircle:
+            return isFavorite ? Color.white : Color.white.opacity(hovering ? 1.0 : 0.84)
+        }
+    }
+
+    @ViewBuilder
+    private var backgroundShape: some View {
+        switch style {
+        case .row:
+            Circle()
+                .fill(Color.primary.opacity(hovering ? 0.08 : 0))
+        case .glassPill:
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.primary.opacity(hovering ? 0.08 : 0))
+        case .darkCircle:
+            Circle()
+                .fill(Color.white.opacity(hovering ? 0.24 : 0.16))
+        }
+    }
+}
+
 struct EmptyStateView: View {
     let icon: String
     let title: String

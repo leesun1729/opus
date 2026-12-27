@@ -15,6 +15,7 @@ struct LyricsPanel: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let track: Track
     var fontSize: CGFloat = 38
+    var forceDarkStyle: Bool = true
 
 #if DEBUG
     /// Debug-only hook so automated tests can read stats / snapshots from the
@@ -41,6 +42,7 @@ struct LyricsPanel: View {
                     alignPosition: 0.42,
                     motionEnabled: motionEnabled,
                     translationEnabled: settings.lyricsTranslationEnabled,
+                    forceDarkStyle: forceDarkStyle,
                     engine: model.engine,
                     onSeek: { seconds in model.seek(to: seconds) },
                     bridge: {
@@ -61,10 +63,10 @@ struct LyricsPanel: View {
         VStack(spacing: 12) {
             ProgressView()
                 .controlSize(.small)
-                .tint(Color.auraSecondary)
+                .tint(forceDarkStyle ? Color.white.opacity(0.75) : Color.auraSecondary)
             Text("正在匹配歌词…")
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(Color.auraSecondary)
+                .foregroundStyle(forceDarkStyle ? Color.white.opacity(0.72) : Color.auraSecondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -75,18 +77,18 @@ struct LyricsPanel: View {
             VStack(alignment: .center, spacing: 10) {
                 Text("暂无同步歌词")
                     .font(.system(size: 30, weight: .bold))
-                    .foregroundStyle(Color.auraText)
+                    .foregroundStyle(forceDarkStyle ? Color.white.opacity(0.92) : Color.auraText)
                 if let notice = result?.notice, !notice.isEmpty {
                     Text(notice)
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(Color.auraSecondary)
+                        .foregroundStyle(forceDarkStyle ? Color.white.opacity(0.68) : Color.auraSecondary)
                         .lineLimit(3)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Text("这首歌没有匹配到同步歌词，可继续欣赏音乐，或点击底部歌词按钮在歌词与歌曲信息之间切换。")
-                    .font(.aura(12))
-                    .foregroundStyle(Color.auraTertiary)
+                Text("这首歌没有匹配到同步歌词，可继续欣赏音乐，或点击底部歌词按钮切换黑胶唱片视图。")
+                    .font(.aura(12.5))
+                    .foregroundStyle(forceDarkStyle ? Color.white.opacity(0.54) : Color.auraTertiary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 2)

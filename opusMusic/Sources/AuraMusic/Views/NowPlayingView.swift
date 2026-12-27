@@ -5,19 +5,17 @@ import UIKit
 #endif
 import SwiftUI
 
-/// Apple Music–style Now Playing screen.
+/// Authentic macOS 26 / iPadOS 26 / iOS 26 Apple Music Now Playing screen.
 ///
-/// Mirrors the Apple Music full player:
-/// - vivid blurred artwork backdrop filling the window
-/// - large rounded album artwork (matched-geometry from the mini player)
-/// - title / artist row with heart + "…" glyph buttons on the right
-/// - thin scrubber with elapsed · quality · remaining below it
-/// - plain white shuffle / previous / play-pause / next / repeat glyphs
-/// - centered bottom row: lyrics · output · queue
-///
-/// With lyrics enabled the player column sits on the left and synced lyrics
-/// fill the right column (landscape full-player layout); with lyrics hidden the
-/// player column is centered as a single column.
+/// Desktop / Regular iPad layout mirrors Apple Music 26:
+/// - Top-left unified Liquid Glass capsule: Close (×) + Fullscreen toggle
+/// - Top-right unified Liquid Glass capsule: AirPlay + Volume slider + Speaker mute
+/// - Bottom-right unified Liquid Glass capsule: Lyrics toggle + Playing Next Queue toggle
+/// - Left column: Living album artwork, title/clickable artist + frosted Favorite/More,
+///   expanding glass scrubber + audiophile quality tier badge (标准/高品/无损/Hi-Res),
+///   and unified transport row (mutually exclusive Shuffle & Repeat)
+/// - Right column: Luminous white AMLL word-by-word lyrics OR native translucent Playing Next queue
+/// - Lyrics hidden: Centered LP sleeve + translucent spinning vinyl + tonearm + beat ripples
 struct NowPlayingView: View {
     @Environment(AppModel.self) private var model
     @Environment(AppSettings.self) private var settings
@@ -41,6 +39,7 @@ struct NowPlayingView: View {
             && !showsOutputPopover
             && !model.isQueuePresented
             && !model.isImportPresented
+            && !model.isAccountSheetPresented
 #else
         false
 #endif
@@ -63,28 +62,44 @@ struct NowPlayingView: View {
             guard let track else { return nil }
             return ArtworkStore.shared.cachedBlurredBackdrop(for: track)
         }()
-        ZStack {
-            ArtworkBackdrop(image: shownBackdrop)
-                .id(artworkKey)
-                .transition(.opacity)
-            if !model.showsLyrics && settings.beatRipplesEnabled {
-                BeatRippleBackground(track: track, centeredImmersive: chromeHidden)
+        let playingNow = track.map { model.isPlaying($0) } ?? false
+
+        GeometryReader { geo in
+            let isWideDesktop = geo.size.width >= 820
+            ZStack {
+                ArtworkBackdrop(image: shownBackdrop, isPlaying: playingNow)
+                    .id(artworkKey)
                     .transition(.opacity)
-                    .allowsHitTesting(false)
-            }
-            VStack(spacing: 0) {
-                topBar
-                    .opacity(chromeHidden ? 0 : 1)
-                    .allowsHitTesting(!chromeHidden)
-                if let track {
-                    GeometryReader { geo in
-                        playerBody(track, backdrop: shownBackdrop, in: geo.size)
+
+                if !model.showsLyrics && !model.isQueuePresented && settings.beatRipplesEnabled {
+                    BeatRippleBackground(track: track, centeredImmersive: chromeHidden)
+                        .transition(.opacity)
+                        .allowsHitTesting(false)
+                }
+
+                // Main player canvas
+                VStack(spacing: 0) {
+                    if !isWideDesktop {
+                        compactTopGrabber
                     }
-                } else {
-                    Spacer(minLength: 0)
+                    if let track {
+                        playerBody(track, backdrop: shownBackdrop, in: geo.size, isWideDesktop: isWideDesktop)
+                    } else {
+                        Spacer(minLength: 0)
+                    }
+                }
+                .padding(.top, isWideDesktop ? 52 : 0)
+
+                // macOS 26 / iPadOS 26 Apple Music floating Liquid Glass corner capsules
+                if isWideDesktop {
+                    desktopCornerCapsules
+                        .opacity(chromeHidden ? 0 : 1)
+                        .allowsHitTesting(!chromeHidden)
                 }
             }
+            .frame(width: geo.size.width, height: geo.size.height)
         }
+        .environment(\.colorScheme, .dark)
         .offset(y: max(0, dragDismissOffset))
         .animation(.easeInOut(duration: 0.45), value: artworkKey)
         .animation(.easeInOut(duration: 0.42), value: chromeHidden)
@@ -196,81 +211,187 @@ struct NowPlayingView: View {
 #endif
     }
 
-    // MARK: - Top bar
+    // MARK: - macOS 26 / iPadOS 26 Apple Music Corner Liquid Glass Capsules
 
-    private var topBar: some View {
-        VStack(spacing: 8) {
+    private var desktopCornerCapsules: some View {
+        ZStack {
+            // Top bar: Top-Left [× | ⛶] + Top-Right [AirPlay | Volume | 🔊]
+            VStack {
+                HStack(alignment: .center) {
+                    // Top-Left Liquid Glass Capsule (next to macOS traffic lights)
+                    HStack(spacing: 4) {
+                        Button {
+                            close()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(Color.white.opacity(0.92))
+                                .frame(width: 32, height: 30)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(settings.t("收起正在播放 (Esc)", "Close Now Playing (Esc)"))
+#if os(macOS)
+                        .keyboardShortcut(.escape, modifiers: [])
+#endif
+
+#if os(macOS)
+                        Button {
+                            toggleFullScreen()
+                        } label: {
+                            Image(systemName: model.isFullScreen ? "arrow.down.right.and.arrow.up.left" : "rectangle.inset.bottomright.filled")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(Color.white.opacity(0.92))
+                                .frame(width: 32, height: 30)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(model.isFullScreen ? settings.t("退出全屏 (F)", "Exit Fullscreen (F)") : settings.t("进入全屏 (F)", "Enter Fullscreen (F)"))
+#endif
+                    }
+                    .padding(.horizontal, 6)
+                    .frame(height: 36)
+                    .glassEffect(.regular.interactive(), in: .capsule)
+
+                    Spacer(minLength: 16)
+
+                    // Top-Right Liquid Glass Capsule: [AirPlay | Volume Slider | Speaker]
+                    HStack(spacing: 10) {
 #if os(iOS)
-            Capsule(style: .continuous)
-                .fill(Color.primary.opacity(0.24))
-                .frame(width: 38, height: 5)
-                .padding(.top, 6)
-#endif
-            ZStack {
-                Text("正在播放")
-                    .font(.system(size: 12, weight: .semibold))
-                    .tracking(1.4)
-                    .foregroundStyle(Color.auraSecondary)
-                HStack {
-                    Button {
-                        close()
-                    } label: {
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(Color.auraText)
-                            .frame(width: 42, height: 42)
-                            .glassEffect(.regular.interactive(), in: .circle)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .contentShape(Circle())
-                    .help("收起")
-#if os(macOS)
-                    .keyboardShortcut(.escape, modifiers: [])
-#endif
-
-                    Spacer()
-
-#if os(macOS)
-                    // Balances the leading button and offers one-click fullscreen toggle (F).
-                    Button {
-                        toggleFullScreen()
-                    } label: {
-                        Image(systemName: model.isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(Color.auraText)
-                            .frame(width: 42, height: 42)
-                            .glassEffect(.regular.interactive(), in: .circle)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .contentShape(Circle())
-                    .help(model.isFullScreen ? "退出全屏 (F)" : "进入全屏 (F)")
+                        AirPlayRoutePickerView(
+                            tintColor: UIColor.white.withAlphaComponent(0.9),
+                            activeTintColor: UIColor.white
+                        )
+                        .frame(width: 28, height: 28)
 #else
-                    Color.clear
-                        .frame(width: 42, height: 42)
+                        Button {
+                            showsOutputPopover.toggle()
+                        } label: {
+                            Image(systemName: "airplayaudio")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(Color.white.opacity(0.92))
+                                .frame(width: 28, height: 28)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(settings.t("播放输出", "Audio Output"))
+                        .popover(isPresented: $showsOutputPopover, arrowEdge: .bottom) {
+                            OutputPopover()
+                        }
 #endif
+
+                        AppleMusicCapsuleVolumeSlider()
+                            .frame(width: 112)
+
+                        Button {
+                            model.engine.isMuted.toggle()
+                        } label: {
+                            let vol = model.engine.isMuted ? 0 : model.engine.volume
+                            Image(systemName: vol <= 0.001 ? "speaker.slash.fill" : (vol < 0.35 ? "speaker.wave.1.fill" : "speaker.wave.2.fill"))
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Color.white.opacity(0.90))
+                                .frame(width: 26, height: 28)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(model.engine.isMuted ? settings.t("取消静音", "Unmute") : settings.t("静音", "Mute"))
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(height: 36)
+                    .glassEffect(.regular.interactive(), in: .capsule)
                 }
+#if os(macOS)
+                .padding(.leading, 84)
+                .padding(.trailing, 20)
+                .padding(.top, 14)
+#else
+                .padding(.horizontal, 20)
+                .padding(.top, 14)
+#endif
+                Spacer(minLength: 0)
+            }
+
+            // Bottom-Right Liquid Glass Capsule: [Lyrics | Playing Next Queue]
+            VStack {
+                Spacer(minLength: 0)
+                HStack {
+                    Spacer(minLength: 0)
+                    let lyricsActive = model.showsLyrics && !model.isQueuePresented
+                    let queueActive = model.isQueuePresented
+                    HStack(spacing: 4) {
+                        Button {
+                            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                                if model.isQueuePresented {
+                                    model.isQueuePresented = false
+                                    model.showsLyrics = true
+                                } else {
+                                    model.showsLyrics.toggle()
+                                }
+                            }
+                        } label: {
+                            Image(systemName: lyricsActive ? "quote.bubble.fill" : "quote.bubble")
+                                .font(.system(size: 14.5, weight: .semibold))
+                                .foregroundStyle(lyricsActive ? Color.black.opacity(0.88) : Color.white.opacity(0.84))
+                                .frame(width: 34, height: 32)
+                                .background(
+                                    Circle()
+                                        .fill(lyricsActive ? Color.white.opacity(0.92) : Color.clear)
+                                )
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(lyricsActive ? settings.t("隐藏歌词（黑胶视图）", "Hide Lyrics (Vinyl View)") : settings.t("显示动态歌词", "Show Lyrics"))
+
+                        Button {
+                            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                                model.isQueuePresented.toggle()
+                            }
+                        } label: {
+                            Image(systemName: "list.bullet")
+                                .font(.system(size: 14.5, weight: .semibold))
+                                .foregroundStyle(queueActive ? Color.black.opacity(0.88) : Color.white.opacity(0.84))
+                                .frame(width: 34, height: 32)
+                                .background(
+                                    Circle()
+                                        .fill(queueActive ? Color.white.opacity(0.92) : Color.clear)
+                                )
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .keyboardShortcut("q", modifiers: [.command, .option])
+                        .help(settings.t("待播清单", "Playing Next"))
+                    }
+                    .padding(.horizontal, 5)
+                    .frame(height: 40)
+                    .glassEffect(.regular.interactive(), in: .capsule)
+                }
+                .padding(.trailing, 20)
+                .padding(.bottom, 18)
             }
         }
-#if os(macOS)
-        .padding(.horizontal, 84)
-        .padding(.top, 20)
-        .padding(.bottom, 6)
-#else
-        .padding(.horizontal, 20)
-        .padding(.top, 6)
-        .padding(.bottom, 4)
+    }
+
+    // MARK: - iOS Compact Top Grabber
+
+    private var compactTopGrabber: some View {
+        VStack(spacing: 4) {
+            Capsule(style: .continuous)
+                .fill(Color.white.opacity(0.36))
+                .frame(width: 40, height: 5)
+                .padding(.top, 8)
+                .padding(.bottom, 6)
+        }
+        .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
         .gesture(
-            DragGesture(minimumDistance: 12)
+            DragGesture(minimumDistance: 10)
                 .onChanged { value in
                     if value.translation.height > 0 {
                         dragDismissOffset = value.translation.height
                     }
                 }
                 .onEnded { value in
-                    if value.translation.height > 110 || value.predictedEndTranslation.height > 180 {
+                    if value.translation.height > 105 || value.predictedEndTranslation.height > 175 {
                         close()
                     } else {
                         withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
@@ -279,47 +400,68 @@ struct NowPlayingView: View {
                     }
                 }
         )
-#endif
     }
 
-    // MARK: - Layout
+    // MARK: - Responsive Layouts
 
     @ViewBuilder
-    private func playerBody(_ track: Track, backdrop: PlatformImage?, in size: CGSize) -> some View {
-        let contentHeight = max(240, size.height - 16)
-        if size.width < 820 {
+    private func playerBody(_ track: Track, backdrop: PlatformImage?, in size: CGSize, isWideDesktop: Bool) -> some View {
+        let contentHeight = max(260, size.height - (isWideDesktop ? 76 : 36))
+        if !isWideDesktop {
             compactPortraitBody(track, backdrop: backdrop, in: size, contentHeight: contentHeight)
-        } else if model.showsLyrics {
-            // Symmetric two-column layout with generous reading width and
-            // responsive lyrics sizing (~16–17 CJK chars per line) so standard
-            // single-line lyrics stay on one line without premature wrapping.
-            let outerPad = min(max(36, size.width * 0.04), 84)
-            let gutter = min(max(48, size.width * 0.05), 96)
-            let maxColumnWidth: CGFloat = 680
+        } else if model.showsLyrics || model.isQueuePresented {
+            // macOS 26 / iPadOS 26 Symmetric Two-Column Layout (matching Apple Music 26 desktop):
+            // Left: Artwork + Title/Artist + Scrubber/Quality + Single Transport Row
+            // Right: Luminous AMLL Lyrics OR Native Translucent Playing Next Queue
+            let outerPad = min(max(48, size.width * 0.065), 110)
+            let gutter = min(max(56, size.width * 0.06), 112)
             let available = max(0, size.width - outerPad * 2 - gutter)
-            let columnWidth = max(360, min(maxColumnWidth, available / 2))
-            let artworkSize = max(220, min(columnWidth - 40, contentHeight - 256, 460))
-            let usableLyricWidth = max(280, columnWidth - 28)
-            let lyricsFontSize = min(38, max(30, ((usableLyricWidth / 16.6) / 2).rounded() * 2))
+            let leftColumnWidth = max(340, min(440, available * 0.42))
+            let rightColumnWidth = max(360, min(680, available - leftColumnWidth))
+            let artworkSize = max(220, min(leftColumnWidth - 16, contentHeight - 230, 420))
+            let usableLyricWidth = max(300, rightColumnWidth - 28)
+            let lyricsFontSize = min(38, max(30, ((usableLyricWidth / 16.4) / 2).rounded() * 2))
+
             HStack(alignment: .center, spacing: gutter) {
-                playerColumn(track, artworkSize: artworkSize, columnWidth: columnWidth)
-                LyricsPanel(track: track, fontSize: lyricsFontSize)
-                    .frame(width: columnWidth, height: contentHeight)
-                    .transition(.opacity)
+                desktopPlayerColumn(track, artworkSize: artworkSize, columnWidth: leftColumnWidth)
+
+                ZStack {
+                    if model.isQueuePresented {
+                        NowPlayingInlineQueueView()
+                            .transition(.opacity.combined(with: .move(edge: .trailing)))
+                    } else {
+                        LyricsPanel(track: track, fontSize: lyricsFontSize, forceDarkStyle: true)
+                            .mask(
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: .clear, location: 0.0),
+                                        .init(color: .white, location: 0.09),
+                                        .init(color: .white, location: 0.88),
+                                        .init(color: .clear, location: 1.0),
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                            .transition(.opacity)
+                    }
+                }
+                .frame(width: rightColumnWidth, height: contentHeight)
+                .animation(.spring(response: 0.36, dampingFraction: 0.86), value: model.isQueuePresented)
             }
             .padding(.horizontal, outerPad)
-            .padding(.vertical, 8)
+            .padding(.bottom, 20)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(.easeInOut(duration: 0.24), value: model.showsLyrics)
         } else {
-            // Centered physical LP sleeve + translucent artwork-tinted audiophile
-            // vinyl record + articulated turntable tonearm over beat ripples.
-            let maxHeroWidth = min(size.width - 120, 860)
-            let artworkSize = max(220, min(maxHeroWidth / 1.84, contentHeight - 252, 420))
+            // Centered LP Sleeve + Translucent Vinyl + Tonearm + Beat Ripples
+            let maxHeroWidth = min(size.width - 140, 860)
+            let artworkSize = max(210, min(maxHeroWidth / 1.84, contentHeight - 224, 410))
             let discSize = artworkSize * 0.94
             let peek = discSize * 0.85
             let heroWidth = artworkSize + peek
-            let controlsWidth = min(520, max(artworkSize, heroWidth * 0.72))
+            let controlsWidth = min(460, max(artworkSize, heroWidth * 0.68))
+
             VStack(spacing: 0) {
                 VinylSleeveHero(
                     track: track,
@@ -331,32 +473,52 @@ struct NowPlayingView: View {
                     artworkNamespace: artworkNamespace
                 )
                 .frame(width: heroWidth, height: artworkSize)
-                .offset(y: chromeHidden ? 88 : 0)
+                .offset(y: chromeHidden ? 84 : 0)
 
                 Group {
                     titleRow(track)
                         .frame(width: controlsWidth)
-                        .padding(.top, 22)
+                        .padding(.top, 24)
                     NowPlayingProgressBlock(track: track)
                         .frame(width: controlsWidth)
                         .padding(.top, 14)
                     transportRow(track)
                         .padding(.top, 16)
-                    bottomActions(track)
-                        .padding(.top, 20)
                 }
                 .opacity(chromeHidden ? 0 : 1)
                 .allowsHitTesting(!chromeHidden)
             }
-            .padding(.vertical, 8)
+            .padding(.bottom, 22)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .transition(.opacity)
         }
     }
 
-    /// Portrait / narrow-width layout for iPhone and iPad Portrait / Split View:
-    /// full-height lyrics with compact top track header when lyrics are shown,
-    /// or centered translucent vinyl + beat ripples when lyrics are hidden.
+    private func desktopPlayerColumn(_ track: Track, artworkSize: CGFloat, columnWidth: CGFloat) -> some View {
+        let contentWidth = min(columnWidth, max(artworkSize, 340))
+        return VStack(spacing: 0) {
+            Group {
+                artworkView(track, size: artworkSize)
+                titleRow(track)
+                    .frame(width: contentWidth)
+                    .padding(.top, 22)
+            }
+            .offset(y: chromeHidden ? 48 : 0)
+
+            Group {
+                NowPlayingProgressBlock(track: track)
+                    .frame(width: contentWidth)
+                    .padding(.top, 14)
+                transportRow(track)
+                    .padding(.top, 18)
+            }
+            .opacity(chromeHidden ? 0 : 1)
+            .allowsHitTesting(!chromeHidden)
+        }
+        .frame(width: columnWidth)
+    }
+
+    /// Compact iPhone Portrait Layout (iOS 26 Apple Music).
     @ViewBuilder
     private func compactPortraitBody(
         _ track: Track,
@@ -364,28 +526,51 @@ struct NowPlayingView: View {
         in size: CGSize,
         contentHeight: CGFloat
     ) -> some View {
-        let sidePad: CGFloat = size.width < 430 ? 22 : 40
-        let controlsWidth = max(240, min(520, size.width - sidePad * 2))
-        if model.showsLyrics {
-            let lyricsFontSize: CGFloat = size.width < 430 ? 24 : 30
-            VStack(spacing: 0) {
-                HStack(spacing: 12) {
-                    ArtworkView(track: track, size: 52, cornerRadius: 10, shadow: true)
-                        .matchedGeometryEffect(id: "nowPlayingArtwork", in: artworkNamespace)
-                    titleRow(track)
-                }
-                .frame(width: controlsWidth)
-                .padding(.top, 4)
+        let sidePad: CGFloat = size.width < 430 ? 24 : 42
+        let controlsWidth = max(250, min(520, size.width - sidePad * 2))
 
-                LyricsPanel(track: track, fontSize: lyricsFontSize)
+        if model.isQueuePresented {
+            VStack(spacing: 0) {
+                compactHeaderRow(track, width: controlsWidth)
+                    .padding(.top, 4)
+                NowPlayingInlineQueueView()
                     .frame(maxWidth: controlsWidth + 16, maxHeight: .infinity)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 10)
+                transportRow(track, compact: size.width < 420)
+                    .padding(.top, 4)
+                compactBottomActions(track)
+                    .padding(.top, 10)
+            }
+            .padding(.horizontal, sidePad)
+            .padding(.bottom, 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if model.showsLyrics {
+            let lyricsFontSize: CGFloat = size.width < 430 ? 25 : 30
+            VStack(spacing: 0) {
+                compactHeaderRow(track, width: controlsWidth)
+                    .padding(.top, 4)
+
+                LyricsPanel(track: track, fontSize: lyricsFontSize, forceDarkStyle: true)
+                    .mask(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0.0),
+                                .init(color: .white, location: 0.08),
+                                .init(color: .white, location: 0.88),
+                                .init(color: .clear, location: 1.0),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .frame(maxWidth: controlsWidth + 16, maxHeight: .infinity)
+                    .padding(.vertical, 6)
 
                 NowPlayingProgressBlock(track: track)
                     .frame(width: controlsWidth)
                 transportRow(track, compact: size.width < 420)
-                    .padding(.top, 8)
-                bottomActions(track)
+                    .padding(.top, 10)
+                compactBottomActions(track)
                     .padding(.top, 10)
             }
             .padding(.horizontal, sidePad)
@@ -393,11 +578,12 @@ struct NowPlayingView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             let maxHeroWidth = max(240, size.width - sidePad * 2)
-            let sleeveSize = max(140, min(maxHeroWidth / 1.80, contentHeight - 260, 290))
+            let sleeveSize = max(144, min(maxHeroWidth / 1.80, contentHeight - 280, 290))
             let discSize = sleeveSize * 0.94
             let heroWidth = sleeveSize + discSize * 0.85
+
             VStack(spacing: 0) {
-                Spacer(minLength: 4)
+                Spacer(minLength: 6)
                 VinylSleeveHero(
                     track: track,
                     backdropImage: backdrop,
@@ -408,16 +594,16 @@ struct NowPlayingView: View {
                     artworkNamespace: artworkNamespace
                 )
                 .frame(width: heroWidth, height: sleeveSize)
-                Spacer(minLength: 14)
+                Spacer(minLength: 18)
                 titleRow(track)
                     .frame(width: controlsWidth)
                 NowPlayingProgressBlock(track: track)
                     .frame(width: controlsWidth)
-                    .padding(.top, 14)
+                    .padding(.top, 16)
                 transportRow(track, compact: size.width < 420)
-                    .padding(.top, 14)
-                bottomActions(track)
-                    .padding(.top, 14)
+                    .padding(.top, 16)
+                compactBottomActions(track)
+                    .padding(.top, 16)
             }
             .padding(.horizontal, sidePad)
             .padding(.bottom, 18)
@@ -425,52 +611,47 @@ struct NowPlayingView: View {
         }
     }
 
-    private func playerColumn(_ track: Track, artworkSize: CGFloat, columnWidth: CGFloat) -> some View {
-        let contentWidth = min(columnWidth, artworkSize)
-        return VStack(spacing: 0) {
-            Group {
-                artworkView(track, size: artworkSize)
-                titleRow(track)
-                    .frame(width: contentWidth)
-                    .padding(.top, 16)
-            }
-            .offset(y: chromeHidden ? 56 : 0)
-
-            Group {
-                NowPlayingProgressBlock(track: track)
-                    .frame(width: contentWidth)
-                    .padding(.top, 14)
-                transportRow(track)
-                    .padding(.top, 16)
-                bottomActions(track)
-                    .padding(.top, 22)
-            }
-            .opacity(chromeHidden ? 0 : 1)
-            .allowsHitTesting(!chromeHidden)
+    private func compactHeaderRow(_ track: Track, width: CGFloat) -> some View {
+        HStack(spacing: 12) {
+            ArtworkView(track: track, size: 54, cornerRadius: 10, shadow: true)
+                .matchedGeometryEffect(id: "nowPlayingArtwork", in: artworkNamespace)
+            titleRow(track, compactHeader: true)
         }
-        .frame(width: columnWidth)
+        .frame(width: width)
     }
 
-    // MARK: - Artwork
+    // MARK: - Living Album Artwork
 
     private func artworkView(_ track: Track, size: CGFloat) -> some View {
-        let radius = min(20, size * 0.045)
-        return ArtworkView(track: track, size: size, cornerRadius: radius, shadow: true)
+        let radius = min(18, size * 0.045)
+        let playing = model.isPlaying(track)
+        return ArtworkView(track: track, size: size, cornerRadius: radius, shadow: false)
             .matchedGeometryEffect(id: "nowPlayingArtwork", in: artworkNamespace)
-            .scaleEffect(model.engine.isPlaying ? 1.0 : 0.94)
-            .animation(.spring(response: 0.5, dampingFraction: 0.82), value: model.engine.isPlaying)
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7)
+                    .allowsHitTesting(false)
+            )
+            .shadow(
+                color: Color.black.opacity(playing ? 0.46 : 0.28),
+                radius: playing ? 34 : 18,
+                x: 0,
+                y: playing ? 16 : 9
+            )
+            .scaleEffect(playing ? 1.0 : 0.90)
+            .animation(.spring(response: 0.50, dampingFraction: 0.80), value: playing)
             .overlay(alignment: .center) {
                 if model.isResolving {
                     ZStack {
                         RoundedRectangle(cornerRadius: radius, style: .continuous)
-                            .fill(Color.black.opacity(0.35))
+                            .fill(Color.black.opacity(0.42))
                         VStack(spacing: 10) {
                             ProgressView()
                                 .controlSize(.regular)
                                 .tint(Color.white)
-                            Text("正在解析音源…")
+                            Text(settings.t("正在加载音频…", "Loading audio…"))
                                 .font(.aura(12.5, .medium))
-                                .foregroundStyle(Color.white.opacity(0.86))
+                                .foregroundStyle(Color.white.opacity(0.90))
                         }
                     }
                 }
@@ -478,139 +659,177 @@ struct NowPlayingView: View {
             .frame(width: size, height: size)
     }
 
-    // MARK: - Title row
+    // MARK: - Title Row
 
-    private func titleRow(_ track: Track) -> some View {
+    private func titleRow(_ track: Track, compactHeader: Bool = false) -> some View {
         let favorite = model.isFavorite(track)
-        return HStack(alignment: .center, spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(track.title)
-                    .font(.system(size: 21, weight: .bold))
-                    .foregroundStyle(Color.auraText)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.65)
-                Text(track.artist.isEmpty ? "未知艺人" : track.artist)
-                    .font(.system(size: 17, weight: .regular))
-                    .foregroundStyle(Color.auraText.opacity(0.72))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-            }
-            Spacer(minLength: 10)
+        let primaryArtist = track.artist
+            .components(separatedBy: CharacterSet(charactersIn: "/、,&"))
+            .first?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? track.artist
 
-            HStack(spacing: 0) {
-                NowPlayingGlyphButton(
-                    symbol: favorite ? "heart.fill" : "heart",
-                    size: 34,
-                    symbolSize: 17,
-                    active: favorite,
-                    activeColor: Color.auraAccent,
-                    help: favorite ? "取消收藏" : "收藏",
-                    shortcut: "l",
-                    shortcutModifiers: .command
+        return HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2.5) {
+                Text(track.title)
+                    .font(.system(size: compactHeader ? 17.5 : 22, weight: .bold))
+                    .foregroundStyle(Color.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.70)
+
+                Button {
+                    guard !primaryArtist.isEmpty else { return }
+                    close()
+                    model.navigate(to: .artist(primaryArtist))
+                } label: {
+                    Text(track.artist.isEmpty ? settings.t("未知艺人", "Unknown Artist") : track.artist)
+                        .font(.system(size: compactHeader ? 14.5 : 17.5, weight: .regular))
+                        .foregroundStyle(Color.white.opacity(0.72))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+                .buttonStyle(.plain)
+                .disabled(primaryArtist.isEmpty)
+            }
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 10) {
+                FavoriteStarButton(
+                    isFavorite: favorite,
+                    style: .darkCircle,
+                    size: 32,
+                    helpText: favorite ? settings.t("取消喜爱", "Unfavorite") : settings.t("喜爱歌曲", "Favorite")
                 ) {
                     model.toggleFavorite(track)
                 }
+                .keyboardShortcut("l", modifiers: .command)
 
                 Menu {
                     Button {
                         model.toggleFavorite(track)
                     } label: {
-                        Label(favorite ? "取消收藏" : "收藏", systemImage: favorite ? "heart.slash" : "heart")
+                        Label(
+                            favorite ? settings.t("取消喜爱", "Remove Favorite") : settings.t("喜爱歌曲", "Favorite"),
+                            systemImage: favorite ? "star.slash" : "star"
+                        )
                     }
                     Button {
                         withAnimation(.easeInOut(duration: 0.22)) {
+                            model.isQueuePresented = false
                             model.showsLyrics.toggle()
                         }
                     } label: {
-                        Label(model.showsLyrics ? "隐藏歌词" : "显示歌词", systemImage: "quote.bubble")
+                        Label(
+                            model.showsLyrics ? settings.t("切换黑胶唱片视图", "Switch to Vinyl View") : settings.t("显示动态歌词", "Show Lyrics"),
+                            systemImage: "quote.bubble"
+                        )
                     }
                     Button {
                         model.playNext(track)
                     } label: {
-                        Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+                        Label(settings.t("下一首播放", "Play Next"), systemImage: "text.line.first.and.arrowtriangle.forward")
                     }
                     Divider()
-                    if !track.album.isEmpty {
+                    if !primaryArtist.isEmpty {
                         Button {
-                            model.showToast("\(track.album) · \(track.sourceLabel)", icon: "opticaldisc.fill")
+                            close()
+                            model.navigate(to: .artist(primaryArtist))
                         } label: {
-                            Label(track.album, systemImage: "opticaldisc")
+                            Label(settings.t("前往艺人：\(primaryArtist)", "Go to Artist: \(primaryArtist)"), systemImage: "music.mic")
                         }
                     }
+                    if !track.album.isEmpty {
+                        Button {
+                            close()
+                            model.navigate(to: .album(track.album, primaryArtist))
+                        } label: {
+                            Label(settings.t("前往专辑：\(track.album)", "Go to Album: \(track.album)"), systemImage: "square.stack")
+                        }
+                    }
+                    Divider()
                     Button {
                         withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
                             model.isQueuePresented.toggle()
                         }
                     } label: {
-                        Label("播放队列", systemImage: "list.bullet")
+                        Label(settings.t("待播清单", "Playing Next"), systemImage: "list.bullet")
                     }
                 } label: {
                     MoreGlyphLabel()
                 }
                 .platformPlainMenuStyle()
-                .help("更多操作")
+                .help(settings.t("更多操作", "More"))
             }
             .opacity(chromeHidden ? 0 : 1)
             .allowsHitTesting(!chromeHidden)
         }
     }
 
-    // MARK: - Transport
+    // MARK: - Unified Transport Row (Mutually Exclusive Shuffle & Repeat)
 
     private func transportRow(_ track: Track, compact: Bool = false) -> some View {
-        let sideSize: CGFloat = compact ? 44 : 52
-        let skipSize: CGFloat = compact ? 54 : 64
-        let playSize: CGFloat = compact ? 64 : 72
-        return HStack(spacing: 0) {
+        let sideSize: CGFloat = compact ? 38 : 42
+        let skipSize: CGFloat = compact ? 54 : 62
+        let playSize: CGFloat = compact ? 66 : 74
+        let repeatActive = !model.queue.shuffle && model.queue.repeatMode != "off"
+
+        return HStack(spacing: compact ? 8 : 14) {
             NowPlayingGlyphButton(
                 symbol: "shuffle",
                 size: sideSize,
-                symbolSize: compact ? 15 : 16,
+                symbolSize: compact ? 14 : 15,
                 active: model.queue.shuffle,
-                help: "随机播放"
+                activePill: true,
+                help: model.queue.shuffle ? settings.t("关闭随机播放", "Shuffle Off") : settings.t("随机播放", "Shuffle")
             ) {
                 model.toggleShuffle()
             }
+
             NowPlayingGlyphButton(
                 symbol: "backward.fill",
                 size: skipSize,
-                symbolSize: compact ? 21 : 23,
-                help: "上一首"
+                symbolSize: compact ? 23 : 26,
+                help: settings.t("上一首", "Previous")
             ) {
                 model.previous()
             }
+
             Group {
                 if model.pendingTrackKey == track.key && !model.engine.isPlaying {
                     ProgressView()
                         .controlSize(.small)
-                        .tint(Color.auraText)
-                        .frame(width: skipSize, height: 60)
+                        .tint(Color.white)
+                        .frame(width: playSize, height: 60)
                 } else {
                     NowPlayingGlyphButton(
                         symbol: model.isPlaying(track) ? "pause.fill" : "play.fill",
                         size: playSize,
-                        symbolSize: compact ? 28 : 30,
-                        help: model.engine.isPlaying ? "暂停" : "播放"
+                        symbolSize: compact ? 34 : 38,
+                        weight: .bold,
+                        help: model.engine.isPlaying ? settings.t("暂停", "Pause") : settings.t("播放", "Play")
                     ) {
                         model.togglePlayPause()
                     }
                 }
             }
             .frame(width: playSize, height: 60)
+
             NowPlayingGlyphButton(
                 symbol: "forward.fill",
                 size: skipSize,
-                symbolSize: compact ? 21 : 23,
-                help: "下一首"
+                symbolSize: compact ? 23 : 26,
+                help: settings.t("下一首", "Next")
             ) {
                 model.next()
             }
+
             NowPlayingGlyphButton(
                 symbol: model.queue.repeatMode == "one" ? "repeat.1" : "repeat",
                 size: sideSize,
-                symbolSize: compact ? 15 : 16,
-                active: model.queue.repeatMode != "off",
-                help: "循环模式"
+                symbolSize: compact ? 14 : 15,
+                active: repeatActive,
+                activePill: true,
+                help: settings.t("切换循环模式", "Repeat Mode")
             ) {
                 model.cycleRepeat()
             }
@@ -618,29 +837,38 @@ struct NowPlayingView: View {
         .frame(height: 60)
     }
 
-    // MARK: - Bottom actions
+    // MARK: - iOS Compact Bottom Mode Trio
 
-    private func bottomActions(_ track: Track) -> some View {
-        HStack(spacing: 30) {
-            NowPlayingGlyphButton(
-                symbol: model.showsLyrics ? "quote.bubble.fill" : "quote.bubble",
-                size: 44,
-                symbolSize: 17,
-                active: model.showsLyrics,
-                help: model.showsLyrics ? "隐藏歌词" : "显示歌词"
+    private func compactBottomActions(_ track: Track) -> some View {
+        let lyricsHighlighted = model.showsLyrics && !model.isQueuePresented
+        let queueHighlighted = model.isQueuePresented
+        return HStack(spacing: 42) {
+            AppleMusicModeToggleButton(
+                symbol: lyricsHighlighted ? "quote.bubble.fill" : "quote.bubble",
+                active: lyricsHighlighted,
+                help: lyricsHighlighted ? settings.t("切换黑胶视图", "Vinyl View") : settings.t("显示歌词", "Lyrics")
             ) {
-                model.toggleLyrics()
+                withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+                    if model.isQueuePresented {
+                        model.isQueuePresented = false
+                        model.showsLyrics = true
+                    } else {
+                        model.showsLyrics.toggle()
+                    }
+                }
             }
 
 #if os(iOS)
-            AirPlayRoutePickerView()
-                .frame(width: 44, height: 44)
+            AirPlayRoutePickerView(
+                tintColor: UIColor.white.withAlphaComponent(0.76),
+                activeTintColor: UIColor.white
+            )
+            .frame(width: 40, height: 40)
 #else
-            NowPlayingGlyphButton(
+            AppleMusicModeToggleButton(
                 symbol: "airplayaudio",
-                size: 44,
-                symbolSize: 17,
-                help: "播放输出"
+                active: showsOutputPopover,
+                help: settings.t("播放输出", "Audio Output")
             ) {
                 showsOutputPopover.toggle()
             }
@@ -649,34 +877,306 @@ struct NowPlayingView: View {
             }
 #endif
 
-            NowPlayingGlyphButton(
+            AppleMusicModeToggleButton(
                 symbol: "list.bullet",
-                size: 44,
-                symbolSize: 17,
-                active: model.isQueuePresented,
-                help: "播放队列",
-                shortcut: "q",
-                shortcutModifiers: [.command, .option]
+                active: queueHighlighted,
+                help: settings.t("待播清单", "Playing Next")
             ) {
-                withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
                     model.isQueuePresented.toggle()
                 }
             }
         }
-        .frame(height: 44)
+        .frame(height: 40)
     }
 }
 
-// MARK: - Skeuomorphic translucent audiophile vinyl + sleeve + tonearm
+// MARK: - Top-Right Capsule Volume Slider (macOS 26 Apple Music Style)
 
-/// Centered physical LP sleeve with a translucent artwork-tinted spinning vinyl
-/// record and an articulated metallic turntable tonearm perched at upper-right.
-/// The vinyl grooves, curved audiophile stamping, and center label rotate as a
-/// pre-rasterized GPU texture while the anisotropic bow-tie reflection stays
-/// stationary relative to the room light.
+private struct AppleMusicCapsuleVolumeSlider: View {
+    @Environment(AppModel.self) private var model
+    @AuraState private var dragging = false
+    @AuraState private var dragFraction: Double = 0
+
+    private var shownFraction: Double {
+        if dragging { return dragFraction }
+        return model.engine.isMuted ? 0 : min(max(model.engine.volume, 0), 1)
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = max(1, geo.size.width)
+            let trackH: CGFloat = dragging ? 6 : 4
+            let knobW: CGFloat = dragging ? 20 : 18
+            let knobH: CGFloat = dragging ? 13 : 11
+            let x = max(knobW / 2, min(w - knobW / 2, w * shownFraction))
+
+            ZStack(alignment: .leading) {
+                Capsule(style: .continuous)
+                    .fill(Color.white.opacity(0.26))
+                    .frame(width: w, height: trackH)
+                Capsule(style: .continuous)
+                    .fill(Color.white.opacity(0.92))
+                    .frame(width: max(0, x), height: trackH)
+                Capsule(style: .continuous)
+                    .fill(Color.white)
+                    .frame(width: knobW, height: knobH)
+                    .shadow(color: .black.opacity(0.28), radius: 3, y: 1)
+                    .offset(x: x - knobW / 2)
+            }
+            .frame(width: w, height: geo.size.height)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        dragging = true
+                        let f = min(max(value.location.x / w, 0), 1)
+                        dragFraction = f
+                        model.engine.isMuted = false
+                        model.engine.volume = f
+                    }
+                    .onEnded { value in
+                        let f = min(max(value.location.x / w, 0), 1)
+                        dragging = false
+                        model.engine.isMuted = false
+                        model.engine.volume = f
+                    }
+            )
+        }
+        .frame(height: 24)
+        .animation(.easeOut(duration: 0.14), value: dragging)
+    }
+}
+
+// MARK: - Native Inline "待播清单" (Playing Next) inside Now Playing
+
+private struct NowPlayingInlineQueueView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(AppSettings.self) private var settings
+
+    var body: some View {
+        let repeatActive = !model.queue.shuffle && model.queue.repeatMode != "off"
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(settings.t("待播清单", "Playing Next"))
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundStyle(Color.white)
+                    Text(settings.t(
+                        "共 \(model.queue.total) 首 · \(model.queue.upNext.count) 首待播",
+                        "\(model.queue.total) total · \(model.queue.upNext.count) up next"
+                    ))
+                    .font(.aura(12, .medium))
+                    .foregroundStyle(Color.white.opacity(0.60))
+                }
+                Spacer()
+
+                Button {
+                    model.toggleShuffle()
+                } label: {
+                    Image(systemName: "shuffle")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(model.queue.shuffle ? Color.black.opacity(0.88) : Color.white.opacity(0.86))
+                        .frame(width: 34, height: 30)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(model.queue.shuffle ? Color.white.opacity(0.90) : Color.white.opacity(0.14))
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(settings.t("随机播放", "Shuffle"))
+
+                Button {
+                    model.cycleRepeat()
+                } label: {
+                    Image(systemName: model.queue.repeatMode == "one" ? "repeat.1" : "repeat")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(repeatActive ? Color.black.opacity(0.88) : Color.white.opacity(0.86))
+                        .frame(width: 34, height: 30)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(repeatActive ? Color.white.opacity(0.90) : Color.white.opacity(0.14))
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(settings.t("循环模式", "Repeat"))
+
+                if !model.queue.upNext.isEmpty {
+                    Button {
+                        model.clearQueue()
+                    } label: {
+                        Text(settings.t("清除", "Clear"))
+                            .font(.aura(12.5, .semibold))
+                            .foregroundStyle(Color.white.opacity(0.84))
+                            .padding(.horizontal, 10)
+                            .frame(height: 30)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(Color.white.opacity(0.14))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 6)
+
+            Rectangle()
+                .fill(Color.white.opacity(0.12))
+                .frame(height: 0.7)
+
+            ScrollView(showsIndicators: false) {
+                LazyVStack(alignment: .leading, spacing: 4) {
+                    if model.queue.upNext.isEmpty {
+                        VStack(spacing: 10) {
+                            Image(systemName: "music.note.list")
+                                .font(.system(size: 28, weight: .medium))
+                                .foregroundStyle(Color.white.opacity(0.45))
+                            Text(settings.t("接下来没有更多歌曲", "No Upcoming Songs"))
+                                .font(.aura(14, .semibold))
+                                .foregroundStyle(Color.white.opacity(0.76))
+                            Text(settings.t("在歌单或搜索中点击歌曲即可加入队列", "Play from a playlist or search to fill your queue"))
+                                .font(.aura(12))
+                                .foregroundStyle(Color.white.opacity(0.50))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 60)
+                    } else {
+                        ForEach(Array(model.queue.upNext.enumerated()), id: \.offset) { pos, track in
+                            InlineQueueTrackRow(
+                                track: track,
+                                position: pos,
+                                trackIndex: model.queue.upNextIndices[pos]
+                            )
+                        }
+                    }
+                }
+                .padding(.bottom, 24)
+            }
+        }
+        .padding(.vertical, 8)
+    }
+}
+
+private struct InlineQueueTrackRow: View {
+    @Environment(AppModel.self) private var model
+    @Environment(AppSettings.self) private var settings
+    let track: Track
+    let position: Int
+    let trackIndex: Int
+
+    @AuraState private var hovering = false
+    @AuraState private var targeted = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ArtworkView(track: track, size: 46, cornerRadius: 8)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(track.title)
+                    .font(.aura(14, .semibold))
+                    .foregroundStyle(Color.white)
+                    .lineLimit(1)
+                Text(track.artist.isEmpty ? track.sourceLabel : track.artist)
+                    .font(.aura(12.5))
+                    .foregroundStyle(Color.white.opacity(0.62))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if hovering {
+                Button {
+                    model.removeQueueTrack(at: trackIndex)
+                } label: {
+                    Image(systemName: "minus.circle.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(Color.white.opacity(0.78))
+                }
+                .buttonStyle(.plain)
+                .help(settings.t("从队列移除", "Remove"))
+            } else {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.36))
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(targeted ? Color.white.opacity(0.24) : Color.white.opacity(hovering ? 0.12 : 0))
+        )
+        .contentShape(Rectangle())
+        .onTapGesture {
+            model.jumpToQueueTrack(trackIndex)
+        }
+        .onHover { hovering = $0 }
+        .draggable("\(position)")
+        .dropDestination(for: String.self) { items, _ in
+            guard let first = items.first, let from = Int(first), from != position else { return false }
+            withAnimation(.easeInOut(duration: 0.2)) {
+                model.moveUpcoming(from: from, to: position)
+            }
+            return true
+        } isTargeted: { targeted = $0 }
+        .animation(.easeOut(duration: 0.14), value: hovering)
+    }
+}
+
+// MARK: - Apple Music Expanding Thumb-less Scrubber
+
+private struct AppleMusicPillBar: View {
+    let fraction: Double
+    var restingHeight: CGFloat = 7
+    var activeHeight: CGFloat = 11
+    let onDragChanged: (Double) -> Void
+    let onDragEnded: (Double) -> Void
+
+    @AuraState private var hovering = false
+    @AuraState private var dragging = false
+    @AuraState private var dragFraction: Double = 0
+
+    private var shownFraction: Double {
+        dragging ? dragFraction : min(max(fraction, 0), 1)
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = max(1, geo.size.width)
+            let h = (dragging || hovering) ? activeHeight : restingHeight
+            ZStack(alignment: .leading) {
+                Capsule(style: .continuous)
+                    .fill(Color.white.opacity(dragging ? 0.30 : 0.22))
+                    .frame(width: w, height: h)
+                Capsule(style: .continuous)
+                    .fill(Color.white.opacity(dragging ? 1.0 : 0.88))
+                    .frame(width: max(0, w * shownFraction), height: h)
+            }
+            .frame(width: w, height: geo.size.height)
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        dragging = true
+                        let f = min(max(value.location.x / w, 0), 1)
+                        dragFraction = f
+                        onDragChanged(f)
+                    }
+                    .onEnded { value in
+                        let f = min(max(value.location.x / w, 0), 1)
+                        dragging = false
+                        onDragEnded(f)
+                    }
+            )
+        }
+        .frame(height: 20)
+        .animation(.spring(response: 0.24, dampingFraction: 0.78), value: dragging)
+        .animation(.easeOut(duration: 0.15), value: hovering)
+    }
+}
+
+// MARK: - Skeuomorphic Translucent Vinyl + Sleeve + Tonearm
+
 private struct VinylSleeveHero: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
 
     let track: Track
     let backdropImage: PlatformImage?
@@ -690,57 +1190,36 @@ private struct VinylSleeveHero: View {
     @AuraState private var spinStartedAt: Date? = nil
 
     private let degreesPerSecond: Double = 18.0
-    private var isDark: Bool { colorScheme == .dark }
     private var shouldSpin: Bool { isPlaying && !reduceMotion }
-    // ~85% of the vinyl disc emerges past the sleeve right edge so the full
-    // center label, curved micro-type, and tonearm remain cleanly unobstructed.
     private var currentPeek: CGFloat { discSize * 0.85 }
 
     var body: some View {
         let radius = min(8, sleeveSize * 0.022)
-        // Exact geometric centering around x = 0 for the combined sleeve + disc unit.
         let sleeveOffset = -currentPeek / 2
         let vinylOffset = (sleeveSize + currentPeek - discSize) / 2
 
         ZStack {
-            // 1. Translucent artwork-tinted vinyl record behind the sleeve right edge.
             vinylAssembly(relSleeveRight: discSize / 2 - currentPeek)
                 .frame(width: discSize, height: discSize)
                 .offset(x: vinylOffset)
-                .shadow(
-                    color: Color.black.opacity(isDark ? 0.50 : 0.24),
-                    radius: isDark ? 26 : 18,
-                    x: 4,
-                    y: 12
-                )
+                .shadow(color: Color.black.opacity(0.52), radius: 26, x: 4, y: 12)
 
-            // 2. Articulated turntable tonearm mounted at the upper-right of the disc.
             VinylTonearm(discSize: discSize, isPlaying: isPlaying)
                 .frame(width: discSize, height: discSize)
                 .offset(x: vinylOffset)
                 .allowsHitTesting(false)
 
-            // 3. Front physical LP album jacket sleeve.
             ZStack {
                 ArtworkView(track: track, size: sleeveSize, cornerRadius: radius, shadow: false)
                     .matchedGeometryEffect(id: "nowPlayingArtwork", in: artworkNamespace)
 
-                // Subtle cardboard jacket finish: left spine crease + right opening edge shadow.
                 HStack(spacing: 0) {
                     Color.clear.frame(width: max(6, sleeveSize * 0.022))
-                    Rectangle()
-                        .fill(Color.black.opacity(0.24))
-                        .frame(width: 1)
-                    Rectangle()
-                        .fill(Color.white.opacity(0.14))
-                        .frame(width: 1)
+                    Rectangle().fill(Color.black.opacity(0.24)).frame(width: 1)
+                    Rectangle().fill(Color.white.opacity(0.14)).frame(width: 1)
                     Spacer(minLength: 0)
-                    LinearGradient(
-                        colors: [.clear, Color.black.opacity(0.20)],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(width: 8)
+                    LinearGradient(colors: [.clear, Color.black.opacity(0.20)], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: 8)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
                 .allowsHitTesting(false)
@@ -748,11 +1227,7 @@ private struct VinylSleeveHero: View {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .strokeBorder(
                         LinearGradient(
-                            colors: [
-                                Color.white.opacity(isDark ? 0.22 : 0.40),
-                                Color.white.opacity(0.05),
-                                Color.black.opacity(0.26),
-                            ],
+                            colors: [Color.white.opacity(0.24), Color.white.opacity(0.05), Color.black.opacity(0.28)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         ),
@@ -763,31 +1238,17 @@ private struct VinylSleeveHero: View {
                 if isResolving {
                     ZStack {
                         RoundedRectangle(cornerRadius: radius, style: .continuous)
-                            .fill(Color.black.opacity(0.38))
-                        VStack(spacing: 10) {
-                            ProgressView()
-                                .controlSize(.regular)
-                                .tint(Color.white)
-                            Text("正在解析音源…")
-                                .font(.aura(12.5, .medium))
-                                .foregroundStyle(Color.white.opacity(0.86))
-                        }
+                            .fill(Color.black.opacity(0.42))
+                        ProgressView().controlSize(.regular).tint(Color.white)
                     }
                 }
             }
             .frame(width: sleeveSize, height: sleeveSize)
-            .shadow(
-                color: Color.black.opacity(isDark ? 0.56 : 0.28),
-                radius: isDark ? 28 : 20,
-                x: 8,
-                y: 14
-            )
+            .shadow(color: Color.black.opacity(0.56), radius: 28, x: 8, y: 14)
             .offset(x: sleeveOffset)
         }
         .onAppear {
-            if shouldSpin && spinStartedAt == nil {
-                spinStartedAt = Date()
-            }
+            if shouldSpin && spinStartedAt == nil { spinStartedAt = Date() }
         }
         .onChange(of: shouldSpin) { _, spinning in
             let now = Date()
@@ -807,22 +1268,13 @@ private struct VinylSleeveHero: View {
 
     private func vinylAssembly(relSleeveRight: CGFloat) -> some View {
         ZStack {
-            // Stationary translucent color base derived from the track's own cover palette,
-            // letting the warm/cool hues glow gently through the spinning vinyl grooves.
             translucentVinylBase
-
-            // Rotating micro-grooves, audiophile curved arc stamping, and center record label.
-            TimelineView(.animation(paused: !shouldSpin)) { context in
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !shouldSpin)) { context in
                 let angle = currentAngle(at: context.date)
                 VinylRotatingOverlay(track: track, size: discSize)
                     .rotationEffect(.degrees(angle))
             }
-
-            // Stationary diagonal bow-tie anisotropic light sheen + frosted translucent rim.
-            VinylSpecularSheen(size: discSize)
-                .allowsHitTesting(false)
-
-            // Contact shadow cast by the sleeve's right edge onto the emerging disc.
+            VinylSpecularSheen(size: discSize).allowsHitTesting(false)
             LinearGradient(
                 colors: [Color.black.opacity(0.50), Color.black.opacity(0.16), .clear],
                 startPoint: .leading,
@@ -843,13 +1295,10 @@ private struct VinylSleeveHero: View {
                     .scaledToFill()
                     .scaleEffect(1.25)
                     .saturation(1.45)
-                    .brightness(isDark ? 0.02 : -0.08)
+                    .brightness(0.02)
             } else {
                 ArtworkPalette.gradient(for: track.title.isEmpty ? track.id : track.title)
             }
-
-            // Translucent colored-vinyl depth glaze so luminous grooves and white label
-            // typography stay crisp across both dark and bright album covers.
             RadialGradient(
                 stops: [
                     .init(color: Color.black.opacity(0.30), location: 0.00),
@@ -863,14 +1312,8 @@ private struct VinylSleeveHero: View {
                 startRadius: 0,
                 endRadius: discSize / 2
             )
-
-            // Warm/cool directional depth gradient giving physical colored-resin volume.
             LinearGradient(
-                colors: [
-                    Color.white.opacity(0.16),
-                    Color.clear,
-                    Color.black.opacity(0.22),
-                ],
+                colors: [Color.white.opacity(0.16), Color.clear, Color.black.opacity(0.22)],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
@@ -885,9 +1328,6 @@ private struct VinylSleeveHero: View {
     }
 }
 
-/// Rotating vinyl surface: concentric grooves with LP track dividers, curved
-/// audiophile arc lettering, matte center label with track title/artist, and
-/// machined center spindle hole. Rasterized once via `.drawingGroup()`.
 private struct VinylRotatingOverlay: View {
     let track: Track
     let size: CGFloat
@@ -904,8 +1344,6 @@ private struct VinylRotatingOverlay: View {
                 let h = canvasSize.height
                 let center = CGPoint(x: w / 2, y: h / 2)
                 let maxR = min(w, h) / 2
-
-                // Fine concentric micro-grooves across the translucent playing surface.
                 let grooveCount = 48
                 let innerRatio: CGFloat = 0.425
                 let outerRatio: CGFloat = 0.955
@@ -918,22 +1356,12 @@ private struct VinylRotatingOverlay: View {
                     let r = maxR * ratio
                     let rect = CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)
                     if isDivider {
-                        ctx.stroke(
-                            Path(ellipseIn: rect),
-                            with: .color(Color.white.opacity(0.24)),
-                            lineWidth: 1.0
-                        )
+                        ctx.stroke(Path(ellipseIn: rect), with: .color(Color.white.opacity(0.24)), lineWidth: 1.0)
                     } else {
                         let alpha = (i % 4 == 0) ? 0.14 : ((i % 2 == 0) ? 0.08 : 0.045)
-                        ctx.stroke(
-                            Path(ellipseIn: rect),
-                            with: .color(Color.white.opacity(alpha)),
-                            lineWidth: 0.65
-                        )
+                        ctx.stroke(Path(ellipseIn: rect), with: .color(Color.white.opacity(alpha)), lineWidth: 0.65)
                     }
                 }
-
-                // Subtle lead-in outer track boundary & dead-wax runout groove.
                 for (ratio, alpha, width) in [(CGFloat(0.962), 0.24, 1.0), (CGFloat(0.415), 0.18, 0.8)] {
                     let r = maxR * ratio
                     ctx.stroke(
@@ -942,55 +1370,17 @@ private struct VinylRotatingOverlay: View {
                         lineWidth: width
                     )
                 }
-
-                // Curved audiophile stamping printed on the dead-wax ring around the label.
                 let arcRadius = maxR * 0.378
                 let stampFont = Font.system(size: max(6.0, size * 0.0185), weight: .semibold, design: .rounded)
-                drawCurvedText(
-                    "SIDE A   33⅓ RPM   STEREO",
-                    in: ctx,
-                    center: center,
-                    radius: arcRadius,
-                    centerAngleDeg: -102,
-                    angularStepDeg: 4.1,
-                    bottomArc: false,
-                    font: stampFont,
-                    color: Color.white.opacity(0.68)
-                )
-                drawCurvedText(
-                    "180G AUDIOPHILE PRESSING",
-                    in: ctx,
-                    center: center,
-                    radius: arcRadius,
-                    centerAngleDeg: 78,
-                    angularStepDeg: 4.2,
-                    bottomArc: true,
-                    font: stampFont,
-                    color: Color.white.opacity(0.64)
-                )
+                drawCurvedText("SIDE A   33⅓ RPM   STEREO", in: ctx, center: center, radius: arcRadius, centerAngleDeg: -102, angularStepDeg: 4.1, bottomArc: false, font: stampFont, color: Color.white.opacity(0.68))
+                drawCurvedText("180G AUDIOPHILE PRESSING", in: ctx, center: center, radius: arcRadius, centerAngleDeg: 78, angularStepDeg: 4.2, bottomArc: true, font: stampFont, color: Color.white.opacity(0.64))
             }
             .frame(width: size, height: size)
 
-            // Center matte circular record label with track title & artist.
             ZStack {
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [
-                                Color.black.opacity(0.24),
-                                Color.black.opacity(0.40),
-                            ],
-                            center: .center,
-                            startRadius: holeSize * 0.5,
-                            endRadius: labelSize * 0.5
-                        )
-                    )
-                Circle()
-                    .strokeBorder(Color.white.opacity(0.32), lineWidth: 1.0)
-                Circle()
-                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.7)
-                    .frame(width: labelSize * 0.62, height: labelSize * 0.62)
-
+                Circle().fill(RadialGradient(colors: [Color.black.opacity(0.24), Color.black.opacity(0.40)], center: .center, startRadius: holeSize * 0.5, endRadius: labelSize * 0.5))
+                Circle().strokeBorder(Color.white.opacity(0.32), lineWidth: 1.0)
+                Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.7).frame(width: labelSize * 0.62, height: labelSize * 0.62)
                 VStack(spacing: 0) {
                     Text(titleText)
                         .font(.system(size: max(9.5, labelSize * 0.115), weight: .bold))
@@ -999,9 +1389,7 @@ private struct VinylRotatingOverlay: View {
                         .minimumScaleFactor(0.62)
                         .frame(width: labelSize * 0.78)
                         .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
-
                     Spacer(minLength: holeSize + labelSize * 0.10)
-
                     Text(artistText)
                         .font(.system(size: max(7.5, labelSize * 0.078), weight: .semibold))
                         .tracking(0.8)
@@ -1016,26 +1404,9 @@ private struct VinylRotatingOverlay: View {
             .frame(width: labelSize, height: labelSize)
             .rotationEffect(.degrees(-14))
 
-            // Machined center spindle hole with bright silver-white rim.
             ZStack {
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [Color(white: 0.06), Color(white: 0.18)],
-                            center: .topLeading,
-                            startRadius: 1,
-                            endRadius: holeSize * 0.6
-                        )
-                    )
-                Circle()
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [Color.white.opacity(0.90), Color.white.opacity(0.45), Color.white.opacity(0.82)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: max(1.6, holeSize * 0.13)
-                    )
+                Circle().fill(RadialGradient(colors: [Color(white: 0.06), Color(white: 0.18)], center: .topLeading, startRadius: 1, endRadius: holeSize * 0.6))
+                Circle().strokeBorder(LinearGradient(colors: [Color.white.opacity(0.90), Color.white.opacity(0.45), Color.white.opacity(0.82)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: max(1.6, holeSize * 0.13))
             }
             .frame(width: holeSize, height: holeSize)
             .shadow(color: .black.opacity(0.42), radius: 3, y: 1)
@@ -1045,17 +1416,7 @@ private struct VinylRotatingOverlay: View {
         .drawingGroup()
     }
 
-    private func drawCurvedText(
-        _ text: String,
-        in ctx: GraphicsContext,
-        center: CGPoint,
-        radius: CGFloat,
-        centerAngleDeg: Double,
-        angularStepDeg: Double,
-        bottomArc: Bool,
-        font: Font,
-        color: Color
-    ) {
+    private func drawCurvedText(_ text: String, in ctx: GraphicsContext, center: CGPoint, radius: CGFloat, centerAngleDeg: Double, angularStepDeg: Double, bottomArc: Bool, font: Font, color: Color) {
         let chars = Array(text)
         guard !chars.isEmpty else { return }
         let totalSpan = Double(chars.count - 1) * angularStepDeg
@@ -1076,15 +1437,12 @@ private struct VinylRotatingOverlay: View {
     }
 }
 
-/// Non-rotating anisotropic bow-tie reflection and frosted translucent outer
-/// bevel edge on the vinyl record.
 private struct VinylSpecularSheen: View {
     let size: CGFloat
 
     var body: some View {
         let labelCutout = size * 0.345
         ZStack {
-            // Diagonal bow-tie light reflection confined to the glossy vinyl surface.
             AngularGradient(
                 stops: [
                     .init(color: .clear, location: 0.00),
@@ -1107,26 +1465,13 @@ private struct VinylSpecularSheen: View {
             .mask {
                 ZStack {
                     Circle().fill(Color.white)
-                    Circle()
-                        .frame(width: labelCutout, height: labelCutout)
-                        .blendMode(.destinationOut)
+                    Circle().frame(width: labelCutout, height: labelCutout).blendMode(.destinationOut)
                 }
                 .compositingGroup()
             }
-
-            // Frosted translucent colored-vinyl edge rim highlight.
             Circle()
                 .strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(0.55),
-                            Color.white.opacity(0.18),
-                            Color.white.opacity(0.45),
-                            Color.black.opacity(0.22),
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
+                    LinearGradient(colors: [Color.white.opacity(0.55), Color.white.opacity(0.18), Color.white.opacity(0.45), Color.black.opacity(0.22)], startPoint: .topLeading, endPoint: .bottomTrailing),
                     lineWidth: max(2.0, size * 0.0085)
                 )
         }
@@ -1134,9 +1479,6 @@ private struct VinylSpecularSheen: View {
     }
 }
 
-/// Articulated skeuomorphic turntable tonearm mounted at the upper-right rim
-/// of the vinyl disc. Swings onto the grooves when playing and parks cleanly
-/// outside the rim when paused.
 private struct VinylTonearm: View {
     let discSize: CGFloat
     let isPlaying: Bool
@@ -1153,130 +1495,51 @@ private struct VinylTonearm: View {
         let headH = max(27, r * 0.205)
         let counterweightW = max(13, r * 0.092)
         let counterweightH = max(17, r * 0.125)
-        // Positive clockwise angle swings the downward arm leftward into the grooves.
         let armAngle: Double = isPlaying ? 16.5 : -6.0
 
         ZStack {
-            // 1. Stationary anodized dark-metal pivot housing & gimbal base.
             ZStack {
                 Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [Color(white: 0.26), Color(white: 0.11), Color(white: 0.06)],
-                            center: .topLeading,
-                            startRadius: 2,
-                            endRadius: baseSize * 0.58
-                        )
-                    )
-                    .overlay(
-                        Circle()
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: [Color.white.opacity(0.36), Color.black.opacity(0.65)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                lineWidth: 1.0
-                            )
-                    )
+                    .fill(RadialGradient(colors: [Color(white: 0.26), Color(white: 0.11), Color(white: 0.06)], center: .topLeading, startRadius: 2, endRadius: baseSize * 0.58))
+                    .overlay(Circle().strokeBorder(LinearGradient(colors: [Color.white.opacity(0.36), Color.black.opacity(0.65)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.0))
                     .frame(width: baseSize, height: baseSize)
                     .shadow(color: .black.opacity(0.55), radius: 8, x: 2, y: 5)
-
                 Circle()
-                    .fill(
-                        LinearGradient(
-                            colors: [Color(white: 0.32), Color(white: 0.12)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
+                    .fill(LinearGradient(colors: [Color(white: 0.32), Color(white: 0.12)], startPoint: .topLeading, endPoint: .bottomTrailing))
                     .overlay(Circle().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.8))
                     .frame(width: collarSize, height: collarSize)
             }
             .offset(x: pivotX, y: pivotY)
 
-            // 2. Rotating arm assembly: counterweight, brushed chrome tube, and angled headshell.
             ZStack {
-                // Rear machined counterweight cylinder above the pivot.
                 RoundedRectangle(cornerRadius: counterweightW * 0.28, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color(white: 0.10), Color(white: 0.36), Color(white: 0.16), Color(white: 0.07)],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .overlay(
-                        VStack(spacing: counterweightH * 0.22) {
-                            Rectangle().fill(Color.white.opacity(0.30)).frame(height: 1)
-                            Rectangle().fill(Color.white.opacity(0.22)).frame(height: 0.8)
-                        }
-                        .padding(.horizontal, 1)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: counterweightW * 0.28, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.6)
-                    )
+                    .fill(LinearGradient(colors: [Color(white: 0.10), Color(white: 0.36), Color(white: 0.16), Color(white: 0.07)], startPoint: .leading, endPoint: .trailing))
+                    .overlay(VStack(spacing: counterweightH * 0.22) { Rectangle().fill(Color.white.opacity(0.30)).frame(height: 1); Rectangle().fill(Color.white.opacity(0.22)).frame(height: 0.8) }.padding(.horizontal, 1))
+                    .overlay(RoundedRectangle(cornerRadius: counterweightW * 0.28, style: .continuous).strokeBorder(Color.white.opacity(0.22), lineWidth: 0.6))
                     .frame(width: counterweightW, height: counterweightH)
                     .offset(y: -(collarSize * 0.55 + counterweightH * 0.42))
 
-                // Slender brushed aluminum tonearm tube extending downward from pivot.
                 Capsule(style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color(white: 0.56), Color(white: 0.96), Color(white: 0.72), Color(white: 0.34)],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
+                    .fill(LinearGradient(colors: [Color(white: 0.56), Color(white: 0.96), Color(white: 0.72), Color(white: 0.34)], startPoint: .leading, endPoint: .trailing))
                     .frame(width: tubeWidth, height: tubeLength)
                     .offset(y: tubeLength / 2)
 
-                // Locking collar nut at the headshell joint.
                 RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color(white: 0.40), Color(white: 0.88), Color(white: 0.28)],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
+                    .fill(LinearGradient(colors: [Color(white: 0.40), Color(white: 0.88), Color(white: 0.28)], startPoint: .leading, endPoint: .trailing))
                     .frame(width: tubeWidth * 1.75, height: max(5, r * 0.036))
                     .offset(y: tubeLength - 1)
 
-                // Angled matte-black anodized headshell, finger lift, and stylus tip.
                 ZStack {
-                    // Curved metallic finger lift hook protruding off the right side.
                     Path { p in
                         p.move(to: CGPoint(x: headW * 0.76, y: headH * 0.42))
-                        p.addQuadCurve(
-                            to: CGPoint(x: headW * 1.54, y: headH * 0.72),
-                            control: CGPoint(x: headW * 1.38, y: headH * 0.36)
-                        )
+                        p.addQuadCurve(to: CGPoint(x: headW * 1.54, y: headH * 0.72), control: CGPoint(x: headW * 1.38, y: headH * 0.36))
                     }
-                    .stroke(
-                        LinearGradient(
-                            colors: [Color(white: 0.88), Color(white: 0.48)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        style: StrokeStyle(lineWidth: max(1.6, r * 0.011), lineCap: .round)
-                    )
+                    .stroke(LinearGradient(colors: [Color(white: 0.88), Color(white: 0.48)], startPoint: .top, endPoint: .bottom), style: StrokeStyle(lineWidth: max(1.6, r * 0.011), lineCap: .round))
                     .frame(width: headW, height: headH)
 
-                    // Headshell body.
                     RoundedRectangle(cornerRadius: 3.2, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [Color(white: 0.24), Color(white: 0.09), Color(white: 0.05)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 3.2, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.7)
-                        )
+                        .fill(LinearGradient(colors: [Color(white: 0.24), Color(white: 0.09), Color(white: 0.05)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .overlay(RoundedRectangle(cornerRadius: 3.2, style: .continuous).strokeBorder(Color.white.opacity(0.24), lineWidth: 0.7))
                         .overlay(alignment: .center) {
                             HStack(spacing: headW * 0.24) {
                                 Circle().fill(Color.white.opacity(0.68)).frame(width: 2.3, height: 2.3)
@@ -1286,28 +1549,15 @@ private struct VinylTonearm: View {
                         }
                         .frame(width: headW, height: headH)
 
-                    // Subtle glowing stylus contact glint while playing.
                     if isPlaying {
-                        Circle()
-                            .fill(Color.white.opacity(0.82))
-                            .frame(width: 3.5, height: 3.5)
-                            .blur(radius: 1.5)
-                            .offset(y: headH * 0.50)
+                        Circle().fill(Color.white.opacity(0.82)).frame(width: 3.5, height: 3.5).blur(radius: 1.5).offset(y: headH * 0.50)
                     }
                 }
                 .rotationEffect(.degrees(14), anchor: .top)
                 .offset(y: tubeLength + headH * 0.46)
 
-                // Top gimbal center pivot screw cap.
                 Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [Color(white: 0.92), Color(white: 0.46), Color(white: 0.20)],
-                            center: .topLeading,
-                            startRadius: 1,
-                            endRadius: collarSize * 0.3
-                        )
-                    )
+                    .fill(RadialGradient(colors: [Color(white: 0.92), Color(white: 0.46), Color(white: 0.20)], center: .topLeading, startRadius: 1, endRadius: collarSize * 0.3))
                     .frame(width: max(7, collarSize * 0.36), height: max(7, collarSize * 0.36))
             }
             .shadow(color: .black.opacity(0.45), radius: 7, x: 5, y: 8)
@@ -1318,22 +1568,14 @@ private struct VinylTonearm: View {
     }
 }
 
-/// Audio-reactive concentric water-ripple backdrop radiating outward from the
-/// center of the vinyl centerpiece to the window corners.
-///
-/// Uses real low-frequency beat onset timestamps from `AudioBeatAnalyzer` to
-/// spawn expanding wave crests + shadowed troughs on every beat, blended with
-/// a velvety continuous carrier swell. Rendered with two analytic Metal
-/// `RadialGradient` passes (zero offscreen blurs, zero Canvas path tessellation)
-/// and pauses cleanly at 0% CPU when playback stops or Reduce Motion is enabled.
+// MARK: - Beat Ripple Background
+
 private struct BeatRippleBackground: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
     let track: Track?
     var centeredImmersive: Bool = false
 
-    private var isDark: Bool { colorScheme == .dark }
     private var isPlaying: Bool {
         guard let track else { return false }
         return model.isPlaying(track)
@@ -1345,7 +1587,6 @@ private struct BeatRippleBackground: View {
         let waveform = model.waveform
         let engine = model.engine
         let trackDuration = track?.durationSeconds ?? 180
-        let dark = isDark
 
         GeometryReader { geo in
             let w = max(1, geo.size.width)
@@ -1353,44 +1594,15 @@ private struct BeatRippleBackground: View {
             let origin = UnitPoint(x: 0.5, y: centeredImmersive ? 0.50 : 0.41)
             let maxRadius = hypot(w * 0.54, h * 0.64)
 
-            TimelineView(.animation(paused: !shouldAnimate)) { _ in
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !shouldAnimate)) { _ in
                 let mediaTime = engine.clockSnapshot().time
-                let stops = Self.buildWaveStops(
-                    time: mediaTime,
-                    analysis: analysis,
-                    fallbackWaveform: waveform,
-                    fallbackDuration: trackDuration,
-                    isDark: dark
-                )
+                let stops = Self.buildWaveStops(time: mediaTime, analysis: analysis, fallbackWaveform: waveform, fallbackDuration: trackDuration)
                 ZStack {
-                    // Sculpted deep concentric water troughs carving 3D depth out of the artwork glow.
-                    RadialGradient(
-                        stops: stops.troughs,
-                        center: origin,
-                        startRadius: 0,
-                        endRadius: maxRadius
-                    )
-
-                    // Luminous expanding wave crests catching ambient light as beats radiate outward.
-                    RadialGradient(
-                        stops: stops.crests,
-                        center: origin,
-                        startRadius: 0,
-                        endRadius: maxRadius
-                    )
-                    .blendMode(dark ? .softLight : .normal)
-
-                    if dark {
-                        // Subtle bright specular rim on strong beat crests.
-                        RadialGradient(
-                            stops: stops.highlights,
-                            center: origin,
-                            startRadius: 0,
-                            endRadius: maxRadius
-                        )
-                        .blendMode(.plusLighter)
-                    }
+                    RadialGradient(stops: stops.troughs, center: origin, startRadius: 0, endRadius: maxRadius)
+                    RadialGradient(stops: stops.crests, center: origin, startRadius: 0, endRadius: maxRadius).blendMode(.softLight)
+                    RadialGradient(stops: stops.highlights, center: origin, startRadius: 0, endRadius: maxRadius).blendMode(.plusLighter)
                 }
+                .drawingGroup()
                 .frame(width: w, height: h)
             }
         }
@@ -1403,21 +1615,12 @@ private struct BeatRippleBackground: View {
         let highlights: [Gradient.Stop]
     }
 
-    private static func buildWaveStops(
-        time: Double,
-        analysis: BeatAnalysis?,
-        fallbackWaveform: [Float],
-        fallbackDuration: Double,
-        isDark: Bool
-    ) -> WaveStopSet {
-        let sampleCount = 60
+    private static func buildWaveStops(time: Double, analysis: BeatAnalysis?, fallbackWaveform: [Float], fallbackDuration: Double) -> WaveStopSet {
+        let sampleCount = 44
         let maxAge: Double = 3.2
         let t = max(0, time)
-
         let liveEnergy: Double = {
-            if let analysis {
-                return Double(analysis.energy(at: t))
-            }
+            if let analysis { return Double(analysis.energy(at: t)) }
             if !fallbackWaveform.isEmpty, fallbackDuration > 0 {
                 let idx = min(fallbackWaveform.count - 1, max(0, Int((t / fallbackDuration) * Double(fallbackWaveform.count))))
                 return Double(fallbackWaveform[idx])
@@ -1425,10 +1628,7 @@ private struct BeatRippleBackground: View {
             return 0.45
         }()
 
-        // Gather active beat ripples spawned in the last `maxAge` seconds.
         let recentSlice = analysis?.recentBeats(at: t, maxAge: maxAge) ?? []
-
-        // Precompute active beat wave parameters once per frame (typically 4–9 beats).
         var activeRipples: [(centerU: Double, amp: Double)] = []
         activeRipples.reserveCapacity(12)
         if !recentSlice.isEmpty {
@@ -1436,17 +1636,13 @@ private struct BeatRippleBackground: View {
                 let age = t - beat.time
                 guard age >= 0, age <= maxAge else { continue }
                 let p = age / maxAge
-                // Smooth launch from center and gentle fluid deceleration toward edges.
                 let centerU = pow(p, 0.86) * 1.06
                 let attack = min(1.0, p / 0.055)
                 let decay = pow(max(0, 1.0 - p), 0.62)
                 let amp = Double(beat.strength) * attack * decay
-                if amp > 0.015 {
-                    activeRipples.append((centerU: centerU, amp: amp))
-                }
+                if amp > 0.015 { activeRipples.append((centerU: centerU, amp: amp)) }
             }
         } else {
-            // Smooth fallback cadence while offline beat analysis finishes (~40ms).
             let period = 0.62
             let latestIdx = Int(floor(t / period))
             for k in max(0, latestIdx - 5)...latestIdx {
@@ -1468,26 +1664,15 @@ private struct BeatRippleBackground: View {
         crestStops.reserveCapacity(sampleCount + 1)
         highlightStops.reserveCapacity(sampleCount + 1)
 
-        // Broad ambient concentric carrier swell (3.4 rings across the frame, moving outward).
         let carrierStrength = 0.40 + 0.34 * liveEnergy
         let carrierPhase = t * 0.46
-        let troughGain = isDark ? 0.56 : 0.14
-        let crestGain = isDark ? 0.34 : 0.44
-        let highlightGain = isDark ? 0.16 : 0.0
 
         for i in 0...sampleCount {
             let u = Double(i) / Double(sampleCount)
-
-            // Soft center glow taper so the hub behind the turntable never darkens harshly.
             let radialEnvelope = min(1.0, u / 0.09) * (1.0 - 0.18 * u)
-
-            // 1. Continuous outward-traveling broad concentric water swell.
             var wave = sin((u * 3.4 - carrierPhase) * .pi * 2.0) * carrierStrength
-
-            // 2. Superimpose real beat-triggered outward water ripples (crest + trailing trough).
             for r in activeRipples {
                 let d = u - r.centerU
-                // Only evaluate within support of the wave packet for speed.
                 if abs(d) < 0.24 {
                     let crest = exp(-(d * d) / 0.0028)
                     let trail = d + 0.068
@@ -1495,56 +1680,74 @@ private struct BeatRippleBackground: View {
                     wave += r.amp * (crest * 0.92 - trough * 0.72)
                 }
             }
-
             wave *= radialEnvelope
             let clamped = max(-1.0, min(1.0, wave))
             let loc = CGFloat(u)
-
             if clamped < 0 {
-                let tVal = -clamped
-                // Smoothly sculpt deeper shaded rings between luminous crests.
-                troughStops.append(.init(color: Color.black.opacity(tVal * troughGain), location: loc))
+                troughStops.append(.init(color: Color.black.opacity(-clamped * 0.56), location: loc))
                 crestStops.append(.init(color: .clear, location: loc))
                 highlightStops.append(.init(color: .clear, location: loc))
             } else {
                 troughStops.append(.init(color: .clear, location: loc))
-                crestStops.append(.init(color: Color.white.opacity(clamped * crestGain), location: loc))
+                crestStops.append(.init(color: Color.white.opacity(clamped * 0.34), location: loc))
                 let peak = max(0, (clamped - 0.32) / 0.68)
-                highlightStops.append(.init(color: Color.white.opacity(peak * peak * highlightGain), location: loc))
+                highlightStops.append(.init(color: Color.white.opacity(peak * peak * 0.16), location: loc))
             }
         }
-
         return WaveStopSet(troughs: troughStops, crests: crestStops, highlights: highlightStops)
     }
 }
 
-// MARK: - Progress (isolated so 5 Hz clock ticks do not rebuild the whole page)
+// MARK: - Apple Music Progress Block with Standard Audiophile Quality Tier Badge
 
 private struct NowPlayingProgressBlock: View {
     @Environment(AppModel.self) private var model
+    @Environment(AppSettings.self) private var settings
     let track: Track
 
     var body: some View {
         let elapsed = elapsedTime
         let duration = displayDuration
-        VStack(spacing: 1) {
-            Scrubber(value: elapsed, duration: duration) { seconds in
-                model.seek(to: seconds)
-            }
+        let frac = duration > 0 ? min(max(elapsed / duration, 0), 1) : 0
+        let resolvedForTrack = (model.resolved?.track.key == track.key) ? model.resolved : nil
+
+        VStack(spacing: 4) {
+            AppleMusicPillBar(
+                fraction: frac,
+                restingHeight: 7,
+                activeHeight: 11,
+                onDragChanged: { _ in },
+                onDragEnded: { f in
+                    model.seek(to: f * max(duration, 0))
+                }
+            )
+
             ZStack {
                 HStack(spacing: 0) {
                     Text(Fmt.seconds(elapsed))
                     Spacer(minLength: 8)
                     Text("-" + Fmt.seconds(max(0, duration - elapsed)))
                 }
-                Text(qualityLabel)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                    .frame(maxWidth: 220)
+                .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                .foregroundStyle(Color.white.opacity(0.62))
+
+                // Standard Audiophile Quality Tier Pill: Hi-Res / 无损 / 高品 / 标准 / 流畅 / 试听
+                HStack(spacing: 4) {
+                    Image(systemName: (resolvedForTrack?.isHiResOrLossless ?? false) ? "waveform.badge.plus" : "waveform")
+                        .font(.system(size: 9.5, weight: .bold))
+                    Text(qualityTierText(resolved: resolvedForTrack))
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(Color.white.opacity(0.84))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(Color.white.opacity(0.14))
+                )
+                .help(resolvedForTrack?.technicalSummary ?? "")
             }
-            .font(.system(size: 12, weight: .medium))
-            .monospacedDigit()
-            .foregroundStyle(Color.auraSecondary)
         }
     }
 
@@ -1562,25 +1765,24 @@ private struct NowPlayingProgressBlock: View {
         return track.durationSeconds
     }
 
-    private var qualityLabel: String {
+    private func qualityTierText(resolved: ResolveResponse?) -> String {
         if model.pendingTrackKey == track.key {
-            return "正在解析音源…"
+            return settings.t("解析中…", "Loading…")
         }
-        if let resolved = model.resolved, resolved.track.key == track.key {
-            var parts: [String] = []
-            if resolved.preview { parts.append("试听") }
-            if !resolved.quality.isEmpty { parts.append(resolved.quality) }
-            if !resolved.format.isEmpty { parts.append(resolved.format.uppercased()) }
-            if resolved.cached { parts.append("已缓存") }
-            if !parts.isEmpty { return parts.joined(separator: " · ") }
+        if let resolved {
+            return resolved.qualityTierLabel(isEnglish: settings.isEnglish)
         }
-        if model.playbackError != nil { return "暂无可用音源" }
-        if track.preview { return "试听" }
-        return track.sourceLabel
+        if model.playbackError != nil {
+            return settings.t("暂不可用", "Unavailable")
+        }
+        if track.preview {
+            return settings.t("试听", "Preview")
+        }
+        return settings.t("标准", "Standard")
     }
 }
 
-// MARK: - Glyph button
+// MARK: - Buttons & Popover
 
 private struct NowPlayingGlyphButton: View {
     let symbol: String
@@ -1588,7 +1790,7 @@ private struct NowPlayingGlyphButton: View {
     var symbolSize: CGFloat = 17
     var weight: Font.Weight = .semibold
     var active: Bool = false
-    var activeColor: Color = Color.auraAccent
+    var activePill: Bool = false
     var help: String = ""
     var shortcut: KeyEquivalent? = nil
     var shortcutModifiers: EventModifiers = []
@@ -1600,16 +1802,59 @@ private struct NowPlayingGlyphButton: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: symbolSize, weight: weight))
-                .foregroundStyle(active ? activeColor : Color.auraText.opacity(hovering ? 1.0 : 0.88))
+                .foregroundStyle(
+                    active && activePill
+                        ? Color.black.opacity(0.86)
+                        : (active ? Color.white : Color.white.opacity(hovering ? 1.0 : 0.86))
+                )
                 .frame(width: size, height: size)
-                .background(Circle().fill(Color.primary.opacity(hovering ? 0.08 : 0)))
+                .background {
+                    if active && activePill {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color.white.opacity(0.90))
+                            .frame(width: size - 4, height: size - 8)
+                    } else if hovering {
+                        Circle().fill(Color.white.opacity(0.14))
+                    }
+                }
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .modifier(OptionalShortcut(key: shortcut, modifiers: shortcutModifiers))
-        .scaleEffect(hovering ? 1.04 : 1.0)
+        .scaleEffect(hovering ? 1.05 : 1.0)
         .animation(.easeOut(duration: 0.14), value: hovering)
         .onHover { hovering = $0 }
+        .help(help)
+    }
+}
+
+private struct AppleMusicModeToggleButton: View {
+    let symbol: String
+    var active: Bool = false
+    var help: String = ""
+    var shortcut: KeyEquivalent? = nil
+    var shortcutModifiers: EventModifiers = []
+    let action: () -> Void
+
+    @AuraState private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 16.5, weight: .semibold))
+                .foregroundStyle(active ? Color.black.opacity(0.86) : Color.white.opacity(hovering ? 0.96 : 0.72))
+                .frame(width: 42, height: 34)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(active ? Color.white.opacity(0.88) : Color.white.opacity(hovering ? 0.14 : 0))
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .modifier(OptionalShortcut(key: shortcut, modifiers: shortcutModifiers))
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.15), value: hovering)
+        .animation(.spring(response: 0.28, dampingFraction: 0.82), value: active)
         .help(help)
     }
 }
@@ -1633,40 +1878,37 @@ private struct MoreGlyphLabel: View {
 
     var body: some View {
         Image(systemName: "ellipsis")
-            .font(.system(size: 17, weight: .bold))
-            .foregroundStyle(Color.auraText.opacity(hovering ? 1.0 : 0.88))
-            .frame(width: 34, height: 34)
-            .background(Circle().fill(Color.primary.opacity(hovering ? 0.08 : 0)))
+            .font(.system(size: 14, weight: .bold))
+            .foregroundStyle(Color.white.opacity(hovering ? 1.0 : 0.90))
+            .frame(width: 32, height: 32)
+            .background(Circle().fill(Color.white.opacity(hovering ? 0.24 : 0.16)))
             .contentShape(Circle())
             .onHover { hovering = $0 }
             .animation(.easeOut(duration: 0.12), value: hovering)
     }
 }
 
-// MARK: - Output popover
-
 private struct OutputPopover: View {
     @Environment(AppModel.self) private var model
+    @Environment(AppSettings.self) private var settings
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("播放输出")
+            Text(settings.t("播放输出", "Audio Output"))
                 .font(.aura(13, .semibold))
                 .foregroundStyle(Color.auraText)
             HStack(spacing: 10) {
                 ZStack {
-                    Circle()
-                        .fill(Color.primary.opacity(0.07))
-                        .frame(width: 34, height: 34)
+                    Circle().fill(Color.primary.opacity(0.07)).frame(width: 34, height: 34)
                     Image(systemName: "laptopcomputer")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(Color.auraText)
                 }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("此 Mac")
+                    Text(settings.t("此 Mac", "This Mac"))
                         .font(.aura(13, .medium))
                         .foregroundStyle(Color.auraText)
-                    Text("系统默认音频输出")
+                    Text(settings.t("系统默认音频输出", "System Default Output"))
                         .font(.aura(11.5))
                         .foregroundStyle(Color.auraSecondary)
                 }
@@ -1675,14 +1917,13 @@ private struct OutputPopover: View {
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(Color.auraAccentSoft)
             }
-            Divider()
-                .overlay(Color.auraSeparator)
+            Divider().overlay(Color.auraSeparator)
             Toggle(isOn: Binding(get: { model.engine.isMuted }, set: { model.engine.isMuted = $0 })) {
                 HStack(spacing: 8) {
                     Image(systemName: model.engine.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Color.auraSecondary)
-                    Text("静音")
+                    Text(settings.t("静音", "Mute"))
                         .font(.aura(12.5, .medium))
                         .foregroundStyle(Color.auraText)
                 }

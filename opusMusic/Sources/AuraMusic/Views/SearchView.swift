@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SearchView: View {
     @Environment(AppModel.self) private var model
+    @Environment(AppSettings.self) private var settings
 #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 #endif
@@ -43,27 +44,14 @@ struct SearchView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if isCompact {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("搜索")
-                        .font(.aura(30, .bold))
-                        .foregroundStyle(Color.auraText)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        platformPicker
-                    }
-                }
-            } else {
-                HStack(alignment: .center) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("搜索")
-                            .font(.aura(34, .bold))
-                            .foregroundStyle(Color.auraText)
-                        Text("在 Bilibili 与 LX 音乐源中寻找下一首想听的歌")
-                            .font(.aura(13.5))
-                            .foregroundStyle(Color.auraSecondary)
-                    }
-                    Spacer()
-                    platformPicker
+            VStack(alignment: .leading, spacing: 4) {
+                Text(settings.t("搜索", "Search"))
+                    .font(.aura(isCompact ? 30 : 34, .bold))
+                    .foregroundStyle(Color.auraText)
+                if !isCompact {
+                    Text(settings.t("搜索歌曲、歌手或专辑，自动匹配高音质与逐字歌词版本", "Search songs, artists, or albums with automatic high-resolution audio & synced lyrics"))
+                        .font(.aura(13.5))
+                        .foregroundStyle(Color.auraSecondary)
                 }
             }
             searchBar
@@ -73,48 +61,19 @@ struct SearchView: View {
         .padding(.bottom, 14)
     }
 
-    private var platformPicker: some View {
-        HStack(spacing: 4) {
-            ForEach(AppModel.SearchPlatform.allCases) { platform in
-                let selected = model.searchPlatform == platform
-                Button {
-                    model.selectPlatform(platform)
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: platform.symbol)
-                            .font(.system(size: 11, weight: .semibold))
-                        Text(platform.title)
-                            .font(.aura(12.5, selected ? .semibold : .medium))
-                    }
-                    .foregroundStyle(selected ? Color.white : Color.auraSecondary)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 7)
-                    .background {
-                        if selected {
-                            Capsule(style: .continuous)
-                                .fill(LinearGradient.auraAccentGradient)
-                        }
-                    }
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(4)
-        .glassEffect(.regular, in: .capsule)
-        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: model.searchPlatform)
-    }
-
     private var searchBar: some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Color.auraSecondary)
-            TextField(model.searchPlatform.placeholder, text: Binding(get: { model.searchQuery }, set: { model.searchQuery = $0 }))
-                .textFieldStyle(.plain)
-                .font(.aura(15))
-                .foregroundStyle(Color.auraText)
-                .onSubmit { model.submitSearch() }
+            TextField(
+                settings.t("搜索歌曲、歌手、专辑…", "Search songs, artists, albums…"),
+                text: Binding(get: { model.searchQuery }, set: { model.searchQuery = $0 })
+            )
+            .textFieldStyle(.plain)
+            .font(.aura(15))
+            .foregroundStyle(Color.auraText)
+            .onSubmit { model.submitSearch() }
             if !model.searchQuery.isEmpty {
                 Button {
                     model.clearSearch()
@@ -124,12 +83,12 @@ struct SearchView: View {
                         .foregroundStyle(Color.auraTertiary)
                 }
                 .buttonStyle(.plain)
-                .help("清除")
+                .help(settings.t("清除", "Clear"))
             }
             Button {
                 model.submitSearch()
             } label: {
-                Text("搜索")
+                Text(settings.t("搜索", "Search"))
                     .font(.aura(13, .semibold))
                     .foregroundStyle(Color.white)
                     .padding(.horizontal, 16)
@@ -167,14 +126,12 @@ struct SearchView: View {
             ProgressView()
                 .controlSize(.regular)
                 .tint(Color.auraAccentSoft)
-            Text("正在搜索「\(model.submittedQuery)」…")
+            Text(settings.t("正在搜索「\(model.submittedQuery)」…", "Searching \"\(model.submittedQuery)\"…"))
                 .font(.aura(14, .medium))
                 .foregroundStyle(Color.auraText)
-            if model.searchPlatform != .bilibili {
-                Text("正在从\(model.searchPlatform.fullName)曲库检索并匹配最佳版本")
-                    .font(.aura(12))
-                    .foregroundStyle(Color.auraSecondary)
-            }
+            Text(settings.t("正在聚合检索并优先匹配无损音质与逐字歌词版本", "Matching highest quality audio & synced lyrics"))
+                .font(.aura(12))
+                .foregroundStyle(Color.auraSecondary)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 110)
@@ -183,16 +140,16 @@ struct SearchView: View {
     private func errorState(_ message: String) -> some View {
         EmptyStateView(
             icon: "magnifyingglass",
-            title: "没有找到相关结果",
+            title: settings.t("没有找到相关结果", "No Results Found"),
             message: message,
-            actionTitle: model.submittedQuery.isEmpty ? nil : "重试",
+            actionTitle: model.submittedQuery.isEmpty ? nil : settings.t("重试", "Retry"),
             action: model.submittedQuery.isEmpty ? nil : { model.runSearch(model.submittedQuery) }
         )
     }
 
     private var discoveryState: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("试试这些")
+            Text(settings.t("热门搜索", "Trending Searches"))
                 .font(.aura(13, .semibold))
                 .foregroundStyle(Color.auraSecondary)
             VStack(alignment: .leading, spacing: 10) {
@@ -207,37 +164,6 @@ struct SearchView: View {
                     }
                 }
             }
-            if isCompact {
-                VStack(spacing: 12) {
-                    SourceInfoCard(
-                        symbol: "play.tv.fill",
-                        tint: Color.auraBlue,
-                        title: "Bilibili",
-                        detail: "搜索 MV、现场与 Hi-Res 投稿，自动挑选高质量音轨；支持收藏夹与视频链接导入。"
-                    )
-                    SourceInfoCard(
-                        symbol: "sparkles",
-                        tint: Color.auraPurple,
-                        title: "LX 音乐源 · 五大平台",
-                        detail: "聚合网易云、QQ、酷狗、酷我与咪咕曲库，按标题、歌手与时长大致匹配优质音源；VIP 曲目自动切换试听片段。"
-                    )
-                }
-            } else {
-                HStack(spacing: 14) {
-                    SourceInfoCard(
-                        symbol: "play.tv.fill",
-                        tint: Color.auraBlue,
-                        title: "Bilibili",
-                        detail: "搜索 MV、现场与 Hi-Res 投稿，自动挑选高质量音轨；支持收藏夹与视频链接导入。"
-                    )
-                    SourceInfoCard(
-                        symbol: "sparkles",
-                        tint: Color.auraPurple,
-                        title: "LX 音乐源 · 五大平台",
-                        detail: "聚合网易云、QQ、酷狗、酷我与咪咕曲库，按标题、歌手与时长大致匹配优质音源；VIP 曲目自动切换试听片段。"
-                    )
-                }
-            }
         }
         .padding(.top, 8)
     }
@@ -248,21 +174,15 @@ struct SearchView: View {
                 Text("「\(model.submittedQuery)」")
                     .font(.aura(16, .bold))
                     .foregroundStyle(Color.auraText)
-                Text("\(model.searchResults.count) 首结果")
+                Text(settings.t("\(model.searchResults.count) 首结果", "\(model.searchResults.count) results"))
                     .font(.aura(12.5))
                     .foregroundStyle(Color.auraSecondary)
                 Spacer(minLength: 0)
-                Text(model.searchPlatform == .bilibili ? "Bilibili 视频音轨" : "\(model.searchPlatform.fullName)曲库")
-                    .font(.aura(11.5, .medium))
-                    .foregroundStyle(Color.auraSecondary)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.06)))
             }
             .padding(.bottom, 4)
             LazyVStack(alignment: .leading, spacing: 2) {
-                ForEach(Array(model.searchResults.enumerated()), id: \.element.key) { index, track in
-                    TrackRow(track: track, context: model.searchResults, number: index + 1, showAlbum: true)
+                ForEach(model.searchResults.indices, id: \.self) { index in
+                    TrackRow(track: model.searchResults[index], context: model.searchResults, showAlbum: true)
                 }
             }
         }
@@ -291,39 +211,5 @@ private struct SuggestionChip: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.14), value: hovering)
-    }
-}
-
-private struct SourceInfoCard: View {
-    let symbol: String
-    let tint: Color
-    let title: String
-    let detail: String
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(tint.opacity(0.22))
-                    .frame(width: 36, height: 36)
-                Image(systemName: symbol)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(tint)
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                    .font(.aura(13, .semibold))
-                    .foregroundStyle(Color.auraText)
-                Text(detail)
-                    .font(.aura(12))
-                    .foregroundStyle(Color.auraSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .lineSpacing(2)
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(0.035)))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.auraStroke, lineWidth: 0.6))
     }
 }

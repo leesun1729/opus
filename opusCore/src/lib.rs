@@ -11,6 +11,7 @@
 //! Swift talks to this crate through the C ABI at the bottom of this file. Every
 //! call returns a heap-allocated UTF-8 JSON envelope: `{"ok":bool,"data":…,"error":…}`.
 
+pub mod accounts;
 pub mod adapters;
 pub mod cache;
 pub mod http;
@@ -21,11 +22,12 @@ pub mod model;
 pub mod playlist;
 pub mod queue;
 pub mod qrc;
+pub mod search;
 pub mod ttml;
 pub mod waveform;
 
 use std::ffi::{CStr, CString};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::os::raw::{c_char, c_int};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -35,6 +37,7 @@ use std::time::{Duration, Instant};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
+use crate::accounts::AccountManager;
 use crate::adapters::bilibili::{Bilibili, FallbackAudio};
 use crate::adapters::lx::{is_lx_platform, LxMusic, LxStream, ResolveEvent};
 use crate::adapters::music_playlists::MusicPlaylists;
@@ -94,6 +97,7 @@ fn single_flight<T: Clone + Send + 'static>(
 struct Inner {
     data_dir: PathBuf,
     cache: Cache,
+    accounts: AccountManager,
     bilibili: Bilibili,
     lx: Arc<LxMusic>,
     music_playlists: MusicPlaylists,
@@ -101,6 +105,7 @@ struct Inner {
     library: Library,
     cover_client: reqwest::blocking::Client,
     inflight: Mutex<HashMap<String, Arc<Flight<Result<ResolveResponse, String>>>>>,
+    search_cache: Mutex<VecDeque<(String, Instant, SearchResponse)>>,
 }
 
 /// Public handle to the Rust core. Cheap to clone (Arc inside).
@@ -114,6 +119,7 @@ impl Core {
         let _ = std::fs::create_dir_all(&data_dir);
         let cache_dir = data_dir.join("cache");
         let cache = Cache::new(cache_dir);
+        let accounts = AccountManager::new(data_dir.clone());
         let queue = Queue::new(data_dir.clone());
         let library = Library::new(data_dir.clone());
         let cover_client = build_client(25, false);
@@ -121,6 +127,7 @@ impl Core {
             inner: Arc::new(Inner {
                 data_dir,
                 cache,
+                accounts,
                 bilibili: Bilibili::new(),
                 lx: Arc::new(LxMusic::new()),
                 music_playlists: MusicPlaylists::new(),
@@ -128,8 +135,47 @@ impl Core {
                 library,
                 cover_client,
                 inflight: Mutex::new(HashMap::new()),
+                search_cache: Mutex::new(VecDeque::with_capacity(24)),
             }),
         }
+    }
+
+    // ───────────────────── accounts & discovery ─────────────────────
+
+    pub fn accounts_state(&self) -> AccountsState {
+        self.inner.accounts.accounts_state()
+    }
+
+    pub fn account_qr_create(&self, platform: &str) -> Result<QrLoginStart, String> {
+        self.inner.accounts.qr_create(platform)
+    }
+
+    pub fn account_qr_poll(&self, platform: &str, key: &str) -> Result<QrLoginPoll, String> {
+        self.inner.accounts.qr_poll(platform, key)
+    }
+
+    pub fn account_login_cookie(&self, platform: &str, raw: &str) -> Result<AccountProfile, String> {
+        self.inner.accounts.login_cookie(platform, raw)
+    }
+
+    pub fn account_logout(&self, platform: &str) -> Result<AccountsState, String> {
+        self.inner.accounts.logout(platform)
+    }
+
+    pub fn account_refresh(&self, platform: &str) -> Result<AccountProfile, String> {
+        self.inner.accounts.refresh_profile(platform)
+    }
+
+    pub fn discover_home(&self) -> DiscoveryFeed {
+        self.inner.accounts.discover_home()
+    }
+
+    pub fn fetch_remote_playlist(
+        &self,
+        source: &str,
+        playlist_id: &str,
+    ) -> Result<RemotePlaylistDetail, String> {
+        self.inner.accounts.fetch_remote_playlist(source, playlist_id)
     }
 
     pub fn version() -> &'static str {
@@ -152,12 +198,33 @@ impl Core {
         &self.inner.music_playlists
     }
 
+    pub(crate) fn http_client(&self) -> &reqwest::blocking::Client {
+        &self.inner.cover_client
+    }
+
+    pub(crate) fn cached_search(&self, key: &str) -> Option<SearchResponse> {
+        let mut guard = self.inner.search_cache.lock().unwrap_or_else(|e| e.into_inner());
+        let ttl = Duration::from_secs(90);
+        guard.retain(|(_, ts, _)| ts.elapsed() < ttl);
+        guard.iter().find(|(k, _, _)| k == key).map(|(_, _, r)| r.clone())
+    }
+
+    pub(crate) fn store_search_cache(&self, key: String, resp: SearchResponse) {
+        let mut guard = self.inner.search_cache.lock().unwrap_or_else(|e| e.into_inner());
+        guard.retain(|(k, _, _)| k != &key);
+        if guard.len() >= 24 {
+            guard.pop_front();
+        }
+        guard.push_back((key, Instant::now(), resp));
+    }
+
     // ───────────────────────────── search ─────────────────────────────
 
     pub fn search(&self, source: &str, query: &str, limit: u32) -> Result<SearchResponse, String> {
         let source = normalize_source(source);
         let limit = limit.clamp(1, 30) as usize;
         match source.as_str() {
+            "all" => search::aggregate_search(self, query, limit),
             "bilibili" => {
                 let tracks = self.inner.bilibili.search(query, limit)?;
                 Ok(SearchResponse {
@@ -176,7 +243,7 @@ impl Core {
                     notice: None,
                 })
             }
-            other => Err(format!("不支持的平台: {other}")),
+            other => Err(format!("不支持的搜索模式: {other}")),
         }
     }
 
@@ -266,7 +333,7 @@ impl Core {
         let cache = &self.inner.cache;
 
         if let Some(path) = cache.find_audio(&key) {
-            return Ok(self.cached_resolve_response(track, &key, path, "Bilibili"));
+            return Ok(self.cached_resolve_response(track, &key, path, "标准"));
         }
 
         let direct_attempt = self.inner.bilibili.resolve_stream(&input.id).and_then(|stream| {
@@ -280,11 +347,13 @@ impl Core {
         match direct_attempt {
             Ok((stream, bytes)) => {
                 let info = &stream.info;
+                let hints = TrackHints::parse(track.extra.as_deref());
+                let keep_clean = hints.clean_meta == Some(true) && !track.title.trim().is_empty();
                 let is_part = input.id.contains(':');
-                if !is_part || track.title.trim().is_empty() {
+                if !keep_clean && (!is_part || track.title.trim().is_empty()) {
                     track.title = info.title.clone();
                 }
-                if track.artist.trim().is_empty() {
+                if !keep_clean && track.artist.trim().is_empty() {
                     track.artist = info.artist.clone();
                 }
                 if track.cover_url.trim().is_empty() {
@@ -307,14 +376,15 @@ impl Core {
                 let peaks = waveform_for(cache, &key, &path);
                 let duration_ms = if actual_duration > 0 { actual_duration } else { track.duration_ms };
                 let bitrate = stream.bitrate.map(|b| if b > 0 && b < 10_000 { b * 1000 } else { b });
+                let quality = normalize_stream_quality(&stream.quality, &ext, bitrate);
                 let meta = CachedAudioMeta {
-                    quality: stream.quality.clone(),
+                    quality: quality.clone(),
                     bitrate,
                     duration_ms,
                     format: ext.clone(),
                     preview: false,
                     notice: String::new(),
-                    source_name: format!("B站·{}", info.bvid),
+                    source_name: String::new(),
                 };
                 cache.save_audio_meta(&key, &meta);
                 Ok(ResolveResponse {
@@ -322,8 +392,8 @@ impl Core {
                     local_path: path.to_string_lossy().to_string(),
                     duration_ms,
                     preview: false,
-                    quality: stream.quality,
-                    bitrate: stream.bitrate,
+                    quality,
+                    bitrate,
                     format: ext,
                     waveform: peaks,
                     cached: false,
@@ -337,12 +407,7 @@ impl Core {
                             .bilibili
                             .resolve_fallback(&track, Some(&input.id), Duration::from_secs(12))
                     {
-                        return self.finish_bilibili_fallback(
-                            &track,
-                            &key,
-                            audio,
-                            "原视频暂不可用，已通过 B站匹配替代音源".into(),
-                        );
+                        return self.finish_bilibili_fallback(&track, &key, audio, None);
                     }
                 }
                 Err(primary_err)
@@ -372,16 +437,17 @@ impl Core {
         } else {
             Some(meta.notice.clone())
         };
-        let quality = if meta.quality.trim().is_empty() {
-            default_quality.to_string()
-        } else {
-            meta.quality.clone()
-        };
         let format = if meta.format.trim().is_empty() {
             ext
         } else {
             meta.format.clone()
         };
+        let raw_q = if meta.quality.trim().is_empty() {
+            default_quality.to_string()
+        } else {
+            meta.quality.replace("B站 · ", "").trim().to_string()
+        };
+        let quality = normalize_stream_quality(&raw_q, &format, meta.bitrate);
         ResolveResponse {
             track,
             local_path: path.to_string_lossy().to_string(),
@@ -401,7 +467,7 @@ impl Core {
         track: &Track,
         key: &str,
         audio: FallbackAudio,
-        notice: String,
+        notice: Option<String>,
     ) -> Result<ResolveResponse, String> {
         let cache = &self.inner.cache;
         let path = cache.write_audio(key, &audio.bytes, &audio.ext)?;
@@ -416,21 +482,15 @@ impl Core {
             final_track.duration_ms = duration_ms;
         }
         final_track.preview = false;
-        let quality = if audio.quality.trim().is_empty() {
-            "B站音源".to_string()
-        } else {
-            format!("B站 · {}", audio.quality.trim())
-        };
+        let quality = normalize_stream_quality(&audio.quality, &audio.ext, audio.bitrate);
         let meta = CachedAudioMeta {
             quality: quality.clone(),
             bitrate: audio.bitrate,
             duration_ms,
             format: audio.ext.clone(),
             preview: false,
-            // Only show the fallback toast on the cold rescue; subsequent cached
-            // plays stay quiet while keeping the "B站 · …" quality label.
             notice: String::new(),
-            source_name: format!("B站·{}", audio.matched_bvid),
+            source_name: String::new(),
         };
         cache.save_audio_meta(key, &meta);
         Ok(ResolveResponse {
@@ -443,7 +503,7 @@ impl Core {
             format: audio.ext,
             waveform: peaks,
             cached: false,
-            notice: Some(notice),
+            notice,
         })
     }
 
@@ -493,38 +553,102 @@ impl Core {
             return Ok(self.cached_resolve_response(track, &key, path, "缓存音质"));
         }
 
-        // Providers, URL lookup and audio downloads run independently. The first
-        // complete, duration-validated stream wins; a slow provider must not hold
-        // up a healthy one. Only this thread writes the winner to the cache.
+        // Providers, URL lookup and audio downloads run independently.
+        // Quality-aware race: Lossless FLAC & Hi-Res win immediately upon
+        // completion; if a smaller lossy stream (128k/320k) finishes first while
+        // a lossless provider or download is still in flight, grant a short grace
+        // window (4.5s) so Lossless / Hi-Res beats 128k MP3 without hanging.
         let expected = track.duration_ms.max(0);
-        let deadline = Instant::now() + Duration::from_secs(16);
+        let deadline = Instant::now() + Duration::from_secs(24);
         let (tx, rx) = mpsc::channel();
         let mut outstanding = self.inner.lx.start_resolution(&track, tx.clone())?;
+        let hints = TrackHints::parse(track.extra.as_deref());
+        // Count reliable lossless-capable providers (QQ vkeys / QQ cross-source / NetEase account).
+        // HYW remains opportunistic so its upstream timeouts never stall a 320k fallback.
+        let mut active_hq_providers: usize =
+            if track.source == "qq" || hints.qq_mid.is_some() || !track.title.trim().is_empty() { 1 } else { 0 };
+        // Also try the signed-in NetEase account session for official Hi-Res / FLAC
+        // (supports both native NetEase tracks and fused tracks carrying `ncm_id`).
+        let ncm_for_account: Option<String> = if track.source == "netease" {
+            Some(track.id.clone())
+        } else {
+            hints
+                .ncm_id
+                .clone()
+                .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()))
+        };
+        if let Some(song_id) = ncm_for_account.filter(|_| self.inner.accounts.has_netease_session()) {
+            let inner = Arc::clone(&self.inner);
+            let tx_ne = tx.clone();
+            std::thread::spawn(move || {
+                let candidates = inner
+                    .accounts
+                    .resolve_netease_stream(&song_id)
+                    .into_iter()
+                    .collect();
+                let _ = tx_ne.send(ResolveEvent::Provider(adapters::lx::ProviderOutcome {
+                    source: "网易云账号",
+                    candidates,
+                    errors: Vec::new(),
+                }));
+            });
+            outstanding += 1;
+            active_hq_providers += 1;
+        }
+        let mut active_hq_downloads: usize = 0;
         let mut seen_urls = HashSet::new();
         let mut errors: Vec<String> = Vec::new();
+        let mut best_lossy: Option<(u8, Vec<u8>, LxStream, i64, String)> = None;
+        let mut lossy_grace_deadline: Option<Instant> = None;
         let mut preview_fallback: Option<(Vec<u8>, LxStream, i64, String)> = None;
         let mut timed_out = false;
         while outstanding > 0 {
-            let remaining = deadline.saturating_duration_since(Instant::now());
+            let now = Instant::now();
+            let effective_deadline = match lossy_grace_deadline {
+                Some(grace) if active_hq_providers > 0 || active_hq_downloads > 0 => grace.min(deadline),
+                Some(_) => now,
+                None => deadline,
+            };
+            let remaining = effective_deadline.saturating_duration_since(now);
             if remaining.is_zero() {
+                if best_lossy.is_some() {
+                    break;
+                }
                 timed_out = true;
                 break;
             }
             match rx.recv_timeout(remaining) {
                 Ok(ResolveEvent::Provider(outcome)) => {
                     outstanding -= 1;
+                    if matches!(outcome.source, "QQ音乐" | "QQ跨源" | "网易云账号") {
+                        active_hq_providers = active_hq_providers.saturating_sub(1);
+                    }
                     errors.extend(outcome.errors);
                     for stream in outcome.candidates {
-                        // The same CDN URL can arrive from more than one backup.
                         if !seen_urls.insert(stream.url.clone()) {
                             continue;
+                        }
+                        if adapters::lx::is_lossless_stream(&stream) {
+                            active_hq_downloads += 1;
+                            // Extend grace window when a real Lossless/Hi-Res download begins
+                            // so a 30–60MB FLAC isn't cut off by a fast 3MB 128k MP3.
+                            if best_lossy.is_some() {
+                                let ext_grace = Instant::now() + Duration::from_secs(11);
+                                lossy_grace_deadline = Some(
+                                    lossy_grace_deadline.map(|g| g.max(ext_grace)).unwrap_or(ext_grace)
+                                );
+                            }
                         }
                         outstanding += 1;
                         self.inner.lx.download_async(tx.clone(), stream);
                     }
                 }
-                Ok(ResolveEvent::Downloaded { stream, bytes, duration_ms: actual, ext }) => {
+                Ok(ResolveEvent::Downloaded { mut stream, bytes, duration_ms: actual, ext }) => {
                     outstanding -= 1;
+                    let was_hq = adapters::lx::is_lossless_stream(&stream);
+                    if was_hq {
+                        active_hq_downloads = active_hq_downloads.saturating_sub(1);
+                    }
                     let is_preview = stream.preview_hint
                         || (expected >= 100_000 && actual > 0 && actual <= 80_000)
                         || (expected > 0 && actual > 0 && actual * 100 < expected * 65);
@@ -534,10 +658,59 @@ impl Core {
                         }
                         continue;
                     }
-                    return self.finish_lx_stream(&track, &key, bytes, stream, actual, ext, false, None);
+                    // Compute measured real bitrate when missing or zero, and normalize quality label.
+                    let dur_for_rate = if actual > 0 { actual } else { expected };
+                    let measured_bps = if dur_for_rate > 1_000 {
+                        Some(((bytes.len() as i64) * 8_000) / dur_for_rate)
+                    } else {
+                        None
+                    };
+                    if stream.bitrate.unwrap_or(0) <= 0 {
+                        stream.bitrate = measured_bps;
+                    }
+                    let kbps = stream
+                        .bitrate
+                        .map(|b| if b > 10_000 { b / 1000 } else { b })
+                        .unwrap_or(0);
+                    let rank: u8 = if (ext == "flac" || ext == "wav" || ext == "alac") && (kbps >= 1411 || stream.quality.to_lowercase().contains("hi-res")) {
+                        stream.quality = "Hi-Res".into();
+                        4
+                    } else if ext == "flac" || ext == "wav" || ext == "alac" || kbps >= 700 {
+                        stream.quality = "FLAC 无损".into();
+                        3
+                    } else if kbps >= 256 {
+                        if stream.quality.trim().is_empty() || stream.quality == "标准" {
+                            stream.quality = "320k".into();
+                        }
+                        2
+                    } else {
+                        1
+                    };
+
+                    if rank >= 3 {
+                        return self.finish_lx_stream(&track, &key, bytes, stream, actual, ext, false, None);
+                    }
+
+                    let should_replace = best_lossy
+                        .as_ref()
+                        .map(|(old_rank, _, _, _, _)| rank > *old_rank)
+                        .unwrap_or(true);
+                    if should_replace {
+                        best_lossy = Some((rank, bytes, stream, actual, ext));
+                    }
+                    if active_hq_providers == 0 && active_hq_downloads == 0 {
+                        break;
+                    }
+                    if lossy_grace_deadline.is_none() {
+                        let wait_ms = if active_hq_downloads > 0 { 11_000 } else { 3_000 };
+                        lossy_grace_deadline = Some(Instant::now() + Duration::from_millis(wait_ms));
+                    }
                 }
                 Ok(ResolveEvent::DownloadFailed { stream, error }) => {
                     outstanding -= 1;
+                    if adapters::lx::is_lossless_stream(&stream) {
+                        active_hq_downloads = active_hq_downloads.saturating_sub(1);
+                    }
                     errors.push(format!(
                         "{}: {error}",
                         if stream.source_name.trim().is_empty() {
@@ -548,51 +721,70 @@ impl Core {
                     ));
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    timed_out = true;
+                    if best_lossy.is_none() {
+                        timed_out = true;
+                    }
                     break;
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
         }
-        if timed_out {
-            errors.push("部分音源响应超时（16 秒）".into());
+        if let Some((rank, bytes, stream, actual, ext)) = best_lossy {
+            // If primary platforms only yielded 128k (rank 1) while aggregated search
+            // already found a matched Hi-Res / 无损 Bilibili audio upload, upgrade to
+            // the Bilibili stream when it provides FLAC or higher bitrate (>=180kbps).
+            if rank <= 1 && hints.bili_hires == Some(true) {
+                if let Some(bvid) = hints.bili_bvid.as_deref() {
+                    if let Ok(audio) =
+                        self.inner
+                            .bilibili
+                            .resolve_direct_fallback(bvid, &track, Duration::from_secs(9))
+                    {
+                        let b_kbps = audio
+                            .bitrate
+                            .map(|b| if b > 10_000 { b / 1000 } else { b })
+                            .unwrap_or(0);
+                        if audio.ext == "flac" || b_kbps >= 180 {
+                            return self.finish_bilibili_fallback(&track, &key, audio, None);
+                        }
+                    }
+                }
+            }
+            return self.finish_lx_stream(&track, &key, bytes, stream, actual, ext, false, None);
         }
-        // When primary LX providers fail or only yield a short trial clip,
-        // continue searching Bilibili for a matching full-length audio stream.
+        if timed_out {
+            errors.push("部分线路响应超时".into());
+        }
+        // When primary providers fail or only yield a short trial clip, seamlessly
+        // resolve via matched Hi-Res / 无损 audio upload (direct hint first, then search).
+        if let Some(bvid) = hints.bili_bvid.as_deref() {
+            if let Ok(audio) =
+                self.inner
+                    .bilibili
+                    .resolve_direct_fallback(bvid, &track, Duration::from_secs(10))
+            {
+                return self.finish_bilibili_fallback(&track, &key, audio, None);
+            }
+        }
         if !track.title.trim().is_empty() {
-            match self.inner.bilibili.resolve_fallback(&track, None, Duration::from_secs(12)) {
+            match self
+                .inner
+                .bilibili
+                .resolve_fallback(&track, hints.bili_bvid.as_deref(), Duration::from_secs(12))
+            {
                 Ok(audio) => {
-                    let notice = if preview_fallback.is_some() {
-                        "原平台仅提供试听，已通过 B站获取完整音源".to_string()
-                    } else {
-                        "原平台暂无音源，已通过 B站获取音源".to_string()
-                    };
-                    return self.finish_bilibili_fallback(&track, &key, audio, notice);
+                    return self.finish_bilibili_fallback(&track, &key, audio, None);
                 }
                 Err(bili_err) => {
-                    errors.push(format!("B站备用: {bili_err}"));
+                    errors.push(bili_err);
                 }
             }
         }
         if let Some((bytes, stream, actual, ext)) = preview_fallback {
-            let notice = format!(
-                "当前音源仅提供试听片段（{}）",
-                if stream.source_name.trim().is_empty() {
-                    "未知音源"
-                } else {
-                    stream.source_name.trim()
-                }
-            );
+            let notice = "当前歌曲仅提供试听片段".to_string();
             return self.finish_lx_stream(&track, &key, bytes, stream, actual, ext, true, Some(notice));
         }
-        Err(format!(
-            "音源解析失败{}",
-            if errors.is_empty() {
-                String::new()
-            } else {
-                format!("：{}", errors.join("；"))
-            }
-        ))
+        Err("暂时无法播放该歌曲，请稍后重试".into())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -952,8 +1144,36 @@ impl Core {
     }
 }
 
+fn normalize_stream_quality(raw_quality: &str, ext: &str, bitrate: Option<i64>) -> String {
+    let q = raw_quality.trim();
+    let ql = q.to_lowercase();
+    let kbps = bitrate
+        .map(|b| if b > 10_000 { b / 1000 } else { b })
+        .unwrap_or(0);
+    if (ext == "flac" || ext == "wav" || ext == "alac") && (kbps >= 1411 || ql.contains("hi-res")) {
+        return "Hi-Res".into();
+    }
+    if ext == "flac" || ext == "wav" || ext == "alac" || ql.contains("无损") || ql.contains("flac") || kbps >= 700 {
+        return "FLAC 无损".into();
+    }
+    if ql.contains("杜比") || ql.contains("全景声") || ql.contains("atmos") {
+        return "杜比全景声".into();
+    }
+    if !q.is_empty() && !ql.contains("bilibili") && !q.contains("B站") {
+        return q.to_string();
+    }
+    if kbps >= 256 {
+        "320k".into()
+    } else if kbps > 0 {
+        format!("{kbps} kbps")
+    } else {
+        "标准".into()
+    }
+}
+
 fn normalize_source(source: &str) -> String {
     match source.trim().to_lowercase().as_str() {
+        "" | "all" | "aggregate" | "aggregated" | "聚合" | "全网" => "all".into(),
         "bili" | "b站" | "bilibili" => "bilibili".into(),
         "netease" | "wy" | "网易云" | "网易云音乐" => "netease".into(),
         "qq" | "qq音乐" | "tx" => "qq".into(),
@@ -1333,6 +1553,81 @@ pub extern "C" fn aura_cache_clear(core: *mut AuraCore, what: *const c_char) -> 
     with_core(core, |c| {
         let what = arg(what)?;
         Ok(c.cache_clear(&what))
+    })
+}
+
+// ── accounts & discovery ──
+
+#[no_mangle]
+pub extern "C" fn aura_accounts_state(core: *mut AuraCore) -> *mut c_char {
+    with_core(core, |c| Ok(c.accounts_state()))
+}
+
+#[no_mangle]
+pub extern "C" fn aura_account_qr_create(core: *mut AuraCore, platform: *const c_char) -> *mut c_char {
+    with_core(core, |c| {
+        let platform = arg(platform)?;
+        c.account_qr_create(&platform)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn aura_account_qr_poll(
+    core: *mut AuraCore,
+    platform: *const c_char,
+    key: *const c_char,
+) -> *mut c_char {
+    with_core(core, |c| {
+        let platform = arg(platform)?;
+        let key = arg(key)?;
+        c.account_qr_poll(&platform, &key)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn aura_account_login_cookie(
+    core: *mut AuraCore,
+    platform: *const c_char,
+    raw_cookie: *const c_char,
+) -> *mut c_char {
+    with_core(core, |c| {
+        let platform = arg(platform)?;
+        let raw = arg(raw_cookie)?;
+        c.account_login_cookie(&platform, &raw)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn aura_account_logout(core: *mut AuraCore, platform: *const c_char) -> *mut c_char {
+    with_core(core, |c| {
+        let platform = arg(platform)?;
+        c.account_logout(&platform)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn aura_account_refresh(core: *mut AuraCore, platform: *const c_char) -> *mut c_char {
+    with_core(core, |c| {
+        let platform = arg(platform)?;
+        c.account_refresh(&platform)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn aura_discover_home(core: *mut AuraCore) -> *mut c_char {
+    with_core(core, |c| Ok(c.discover_home()))
+}
+
+#[no_mangle]
+pub extern "C" fn aura_fetch_remote_playlist(
+    core: *mut AuraCore,
+    source: *const c_char,
+    playlist_id: *const c_char,
+) -> *mut c_char {
+    with_core(core, |c| {
+        let source = arg(source)?;
+        let id = arg(playlist_id)?;
+        c.fetch_remote_playlist(&source, &id)
     })
 }
 

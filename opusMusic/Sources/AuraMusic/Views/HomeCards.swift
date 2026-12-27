@@ -1,130 +1,233 @@
 import SwiftUI
 
-struct FeaturedHero: View {
-    @Environment(AppModel.self) private var model
-#if os(iOS)
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-#endif
-    let playlist: Playlist
+// MARK: - Apple Music Editorial Portrait Hero Cards
 
-    private var isCompact: Bool {
-#if os(iOS)
-        horizontalSizeClass == .compact
-#else
-        false
-#endif
-    }
+/// Shared portrait editorial card shell modeled on Apple Music's "Top Picks" shelf.
+struct EditorialHeroCard<Background: View>: View {
+    let eyebrow: String?
+    let title: String
+    let subtitle: String?
+    var centerHeadline: String? = nil
+    var width: CGFloat = 224
+    var height: CGFloat = 296
+    let action: () -> Void
+    @ViewBuilder let background: () -> Background
+
+    @AuraState private var hovering = false
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .fill(ArtworkPalette.gradient(for: playlist.name))
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [Color.black.opacity(0.12), Color.black.opacity(0.56)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-            if isCompact {
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack(spacing: 16) {
-                        PlaylistArtwork(playlist: playlist, size: 112, cornerRadius: 16)
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("精选歌单")
-                                .font(.system(size: 11, weight: .bold))
-                                .tracking(1.4)
-                                .foregroundStyle(Color.white.opacity(0.72))
-                            Text(playlist.name)
-                                .font(.system(size: 24, weight: .heavy))
-                                .foregroundStyle(Color.white)
-                                .lineLimit(2)
-                                .minimumScaleFactor(0.72)
-                            Text("\(playlist.tracks.count) 首歌曲 · \(Fmt.totalDuration(playlist.totalDurationMs))")
-                                .font(.aura(12.5, .medium))
-                                .foregroundStyle(Color.white.opacity(0.76))
-                        }
+        Button(action: action) {
+            ZStack(alignment: .bottomLeading) {
+                background()
+                    .frame(width: width, height: height)
+                    .clipped()
+
+                // Top-right crisp Opus wordmark badge
+                VStack {
+                    HStack {
                         Spacer(minLength: 0)
+                        Text("Opus")
+                            .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(Color.white.opacity(0.92))
+                            .shadow(color: .black.opacity(0.22), radius: 4, y: 1)
                     }
-                    HStack(spacing: 10) {
-                        Button {
-                            model.playPlaylist(playlist)
-                        } label: {
-                            Label("播放", systemImage: "play.fill")
-                        }
-                        .buttonStyle(AccentPillButtonStyle(prominent: true))
-                        Button {
-                            model.playPlaylist(playlist, shuffled: true)
-                        } label: {
-                            Label("随机播放", systemImage: "shuffle")
-                        }
-                        .buttonStyle(AccentPillButtonStyle(prominent: false, onDarkSurface: true))
-                    }
+                    Spacer()
                 }
-                .padding(20)
-            } else {
-                HStack(spacing: 28) {
-                    PlaylistArtwork(playlist: playlist, size: 216, cornerRadius: 20)
-                    VStack(alignment: .leading, spacing: 9) {
-                        Text("精选歌单")
-                            .font(.system(size: 11.5, weight: .bold))
-                            .tracking(1.4)
-                            .foregroundStyle(Color.white.opacity(0.72))
-                        Text(playlist.name)
-                            .font(.system(size: 38, weight: .heavy))
+                .padding(.top, 14)
+                .padding(.horizontal, 16)
+
+                if let centerHeadline, !centerHeadline.isEmpty {
+                    Text(centerHeadline)
+                        .font(.system(size: 30, weight: .heavy))
+                        .foregroundStyle(Color.white)
+                        .shadow(color: .black.opacity(0.20), radius: 10, y: 3)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                        .padding(.bottom, 26)
+                }
+
+                // Bottom frosted gradient scrim & editorial metadata
+                VStack(alignment: .leading, spacing: 3) {
+                    if let eyebrow, !eyebrow.isEmpty {
+                        Text(eyebrow)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(Color.white.opacity(0.78))
+                            .lineLimit(1)
+                    }
+                    if !title.isEmpty {
+                        Text(title)
+                            .font(.system(size: 16, weight: .bold))
                             .foregroundStyle(Color.white)
                             .lineLimit(2)
-                            .minimumScaleFactor(0.65)
-                        Text("\(playlist.tracks.count) 首歌曲 · \(Fmt.totalDuration(playlist.totalDurationMs))")
-                            .font(.aura(13.5, .medium))
-                            .foregroundStyle(Color.white.opacity(0.74))
-                        Text(featuredSourceText(playlist))
-                            .font(.aura(12.5))
-                            .foregroundStyle(Color.white.opacity(0.58))
-                        HStack(spacing: 10) {
-                            Button {
-                                model.playPlaylist(playlist)
-                            } label: {
-                                Label("播放", systemImage: "play.fill")
-                            }
-                            .buttonStyle(AccentPillButtonStyle(prominent: true))
-                            Button {
-                                model.playPlaylist(playlist, shuffled: true)
-                            } label: {
-                                Label("随机播放", systemImage: "shuffle")
-                            }
-                            .buttonStyle(AccentPillButtonStyle(prominent: false, onDarkSurface: true))
-                        }
-                        .padding(.top, 8)
                     }
-                    Spacer(minLength: 0)
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.system(size: 12, weight: .regular))
+                            .foregroundStyle(Color.white.opacity(0.84))
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                    }
                 }
-                .padding(28)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 15)
+                .padding(.top, 28)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    LinearGradient(
+                        stops: [
+                            .init(color: Color.black.opacity(0.0), location: 0.0),
+                            .init(color: Color.black.opacity(0.32), location: 0.45),
+                            .init(color: Color.black.opacity(0.62), location: 1.0),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
             }
+            .frame(width: width, height: height)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6)
+            )
+            .shadow(color: Color.black.opacity(hovering ? 0.26 : 0.16), radius: hovering ? 20 : 14, x: 0, y: hovering ? 12 : 8)
+            .scaleEffect(hovering ? 1.018 : 1.0)
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
-        .frame(minHeight: isCompact ? 196 : 272)
-        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.8)
-        )
-        .shadow(color: .black.opacity(0.4), radius: 26, x: 0, y: 14)
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.spring(response: 0.28, dampingFraction: 0.8), value: hovering)
     }
+}
 
-    private func featuredSourceText(_ playlist: Playlist) -> String {
-        switch playlist.source {
-        case "bilibili": return "来自 Bilibili 音乐投稿"
-        case "netease", "qq", "kugou", "kuwo", "migu":
-            return "来自\(playlist.sourceDisplayName) · LX 音乐源直接解析"
-        default:
-            return "来自\(playlist.sourceDisplayName)"
+/// Coral-pink fluid ribbon surface for the Daily Recommendations hero card.
+struct DailyMixHeroBackground: View {
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(red: 1.0, green: 0.38, blue: 0.54),
+                    Color(red: 0.99, green: 0.56, blue: 0.72),
+                    Color(red: 0.98, green: 0.27, blue: 0.44),
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            Circle()
+                .fill(Color.white.opacity(0.24))
+                .frame(width: 240, height: 240)
+                .blur(radius: 28)
+                .offset(x: 68, y: -56)
+            Ellipse()
+                .fill(Color(red: 1.0, green: 0.78, blue: 0.86).opacity(0.45))
+                .frame(width: 280, height: 140)
+                .rotationEffect(.degrees(-28))
+                .blur(radius: 18)
+                .offset(x: -36, y: 20)
+            Ellipse()
+                .fill(Color(red: 0.96, green: 0.16, blue: 0.34).opacity(0.38))
+                .frame(width: 260, height: 110)
+                .rotationEffect(.degrees(-22))
+                .blur(radius: 16)
+                .offset(x: 34, y: 74)
         }
     }
 }
 
-struct TrackCard: View {
+/// Deep blue-emerald fluid ribbon surface for the Discovery / Roaming hero card.
+struct RoamingHeroBackground: View {
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.24, green: 0.12, blue: 0.58),
+                    Color(red: 0.12, green: 0.34, blue: 0.78),
+                    Color(red: 0.08, green: 0.62, blue: 0.52),
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            Ellipse()
+                .fill(Color(red: 0.36, green: 0.24, blue: 0.96).opacity(0.58))
+                .frame(width: 310, height: 130)
+                .rotationEffect(.degrees(-14))
+                .blur(radius: 12)
+                .offset(x: -12, y: -44)
+            Ellipse()
+                .fill(Color(red: 0.14, green: 0.80, blue: 0.58).opacity(0.52))
+                .frame(width: 300, height: 120)
+                .rotationEffect(.degrees(-12))
+                .blur(radius: 14)
+                .offset(x: 18, y: 42)
+        }
+    }
+}
+
+/// Apple Music coral-red concentric rings surface for the Personal Radar hero card.
+struct RadarHeroBackground: View {
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.99, green: 0.32, blue: 0.18),
+                    Color(red: 0.95, green: 0.16, blue: 0.28),
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            ForEach(0..<4, id: \.self) { idx in
+                Circle()
+                    .strokeBorder(Color.white.opacity(0.32 - Double(idx) * 0.05), lineWidth: 18)
+                    .frame(width: CGFloat(78 + idx * 66), height: CGFloat(78 + idx * 66))
+                    .offset(x: 24, y: -48)
+            }
+        }
+    }
+}
+
+/// Editorial artist-spotlight hero card displaying overlapping circular artist artworks.
+struct ArtistSpotlightHeroBackground: View {
+    let tracks: [Track]
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.44, green: 0.08, blue: 0.24),
+                    Color(red: 0.68, green: 0.18, blue: 0.36),
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            ZStack {
+                if tracks.count > 1 {
+                    ArtworkView(track: tracks[1], size: 84, cornerRadius: 42, shadow: true)
+                        .clipShape(Circle())
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: 1.5))
+                        .offset(x: 56, y: -14)
+                }
+                if tracks.count > 2 {
+                    ArtworkView(track: tracks[2], size: 76, cornerRadius: 38, shadow: true)
+                        .clipShape(Circle())
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: 1.5))
+                        .offset(x: 2, y: 38)
+                }
+                if let first = tracks.first {
+                    ArtworkView(track: first, size: 112, cornerRadius: 56, shadow: true)
+                        .clipShape(Circle())
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.45), lineWidth: 2))
+                        .offset(x: -36, y: -38)
+                }
+            }
+            .offset(y: -14)
+        }
+    }
+}
+
+// MARK: - Apple Music 3-Row Compact Track Shelf Item
+
+struct CompactShelfTrackRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(AppSettings.self) private var settings
     let track: Track
     let context: [Track]
 
@@ -132,11 +235,183 @@ struct TrackCard: View {
 
     private var isCurrent: Bool { model.isCurrentTrack(track) }
     private var isPlayingNow: Bool { model.isPlaying(track) }
+    private var isFavorite: Bool { model.isFavorite(track) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        HStack(spacing: 12) {
+            ZStack {
+                ArtworkView(track: track, size: 50, cornerRadius: 8, shadow: false)
+                if isCurrent || hovering {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.black.opacity(0.38))
+                        .frame(width: 50, height: 50)
+                    if isCurrent && isPlayingNow {
+                        EqualizerBars(isAnimating: true, color: .white)
+                    } else {
+                        Image(systemName: isPlayingNow ? "pause.fill" : "play.fill")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(Color.white)
+                    }
+                }
+            }
+            .frame(width: 50, height: 50)
+
+            VStack(alignment: .leading, spacing: 2.5) {
+                Text(track.title)
+                    .font(.aura(14.5, .medium))
+                    .foregroundStyle(isCurrent ? Color.auraAccentSoft : Color.auraText)
+                    .lineLimit(1)
+                Text(track.artist.isEmpty ? track.sourceLabel : track.artist)
+                    .font(.aura(12.5))
+                    .foregroundStyle(Color.auraSecondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            FavoriteStarButton(
+                isFavorite: isFavorite,
+                style: .row,
+                size: 26,
+                helpText: isFavorite ? settings.t("取消喜爱", "Unfavorite") : settings.t("喜爱歌曲", "Favorite")
+            ) {
+                model.toggleFavorite(track)
+            }
+            .opacity(isFavorite || hovering ? 1 : 0)
+
+            Menu {
+                Button {
+                    model.play(track, in: context)
+                } label: {
+                    Label(settings.t("播放", "Play"), systemImage: "play.fill")
+                }
+                Button {
+                    model.playNext(track)
+                } label: {
+                    Label(settings.t("下一首播放", "Play Next"), systemImage: "text.line.first.and.arrowtriangle.forward")
+                }
+                Button {
+                    model.enqueue(track)
+                } label: {
+                    Label(settings.t("添加到播放队列", "Add to Queue"), systemImage: "text.append")
+                }
+                Divider()
+                Menu {
+                    if model.library.playlists.isEmpty {
+                        Text(settings.t("还没有歌单", "No Playlists Yet"))
+                    } else {
+                        ForEach(model.library.playlists) { playlist in
+                            Button(playlist.name) {
+                                model.addToPlaylist(track, playlistId: playlist.id)
+                            }
+                        }
+                    }
+                } label: {
+                    Label(settings.t("添加到歌单", "Add to Playlist"), systemImage: "text.badge.plus")
+                }
+                Button {
+                    model.toggleFavorite(track)
+                } label: {
+                    Label(
+                        isFavorite ? settings.t("取消喜爱", "Unfavorite") : settings.t("喜爱歌曲", "Favorite"),
+                        systemImage: isFavorite ? "star.slash" : "star"
+                    )
+                }
+                if !track.artist.isEmpty {
+                    let primaryArtist = track.artist.components(separatedBy: CharacterSet(charactersIn: "/、,&")).first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? track.artist
+                    Button {
+                        model.navigate(to: .artist(primaryArtist))
+                    } label: {
+                        Label(settings.t("前往艺人：\(primaryArtist)", "Go to \(primaryArtist)"), systemImage: "music.mic")
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(Color.auraSecondary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Circle())
+            }
+            .platformPlainMenuStyle()
+        }
+        .padding(.vertical, 5)
+        .padding(.horizontal, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(hovering ? Color.auraHover : Color.clear)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if isCurrent {
+                model.togglePlayPause()
+            } else {
+                model.play(track, in: context)
+            }
+        }
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.14), value: hovering)
+    }
+}
+
+// MARK: - Editorial Square Cards (Tracks, Local Playlists, Remote Playlists)
+
+struct RemotePlaylistCard: View {
+    @Environment(AppModel.self) private var model
+    let summary: RemotePlaylistSummary
+    var cardSize: CGFloat = 166
+
+    @AuraState private var hovering = false
+
+    var body: some View {
+        Button {
+            model.navigate(to: .remotePlaylist(summary))
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                RemoteCoverView(
+                    url: summary.normalizedCoverUrl,
+                    seed: summary.name,
+                    size: cardSize,
+                    cornerRadius: 12,
+                    shadow: true
+                )
+                .frame(width: cardSize, height: cardSize)
+                .scaleEffect(hovering ? 1.02 : 1.0)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(summary.name)
+                        .font(.aura(13.5, .semibold))
+                        .foregroundStyle(Color.auraText)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Text(summary.creator.isEmpty ? "精选歌单" : summary.creator)
+                        .font(.aura(12))
+                        .foregroundStyle(Color.auraSecondary)
+                        .lineLimit(1)
+                }
+            }
+            .frame(width: cardSize, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.16), value: hovering)
+    }
+}
+
+struct TrackCard: View {
+    @Environment(AppModel.self) private var model
+    let track: Track
+    let context: [Track]
+    var cardSize: CGFloat = 156
+
+    @AuraState private var hovering = false
+
+    private var isCurrent: Bool { model.isCurrentTrack(track) }
+    private var isPlayingNow: Bool { model.isPlaying(track) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
             ZStack(alignment: .bottomTrailing) {
-                ArtworkView(track: track, size: 156, cornerRadius: 14, shadow: true)
+                ArtworkView(track: track, size: cardSize, cornerRadius: 12, shadow: true)
                 Button {
                     if isCurrent {
                         model.togglePlayPause()
@@ -145,21 +420,21 @@ struct TrackCard: View {
                     }
                 } label: {
                     Image(systemName: isPlayingNow ? "pause.fill" : "play.fill")
-                        .font(.system(size: 15, weight: .bold))
+                        .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(Color.white)
-                        .frame(width: 38, height: 38)
+                        .frame(width: 36, height: 36)
                         .background(
                             Circle()
-                                .fill(LinearGradient.auraAccentGradient)
-                                .shadow(color: Color.auraAccent.opacity(0.45), radius: 10, y: 4)
+                                .fill(Color.auraAccent)
+                                .shadow(color: Color.auraAccent.opacity(0.40), radius: 8, y: 3)
                         )
                 }
                 .buttonStyle(.plain)
-                .padding(10)
+                .padding(9)
                 .opacity(hovering || isCurrent ? 1 : 0)
-                .scaleEffect(hovering ? 1 : 0.85)
+                .scaleEffect(hovering ? 1 : 0.86)
             }
-            .frame(width: 156, height: 156)
+            .frame(width: cardSize, height: cardSize)
             .contentShape(Rectangle())
             .onTapGesture {
                 if isCurrent {
@@ -169,7 +444,7 @@ struct TrackCard: View {
                 }
             }
             Text(track.title)
-                .font(.aura(13, .semibold))
+                .font(.aura(13.5, .medium))
                 .foregroundStyle(isCurrent ? Color.auraAccentSoft : Color.auraText)
                 .lineLimit(1)
             Text(track.artist.isEmpty ? track.sourceLabel : track.artist)
@@ -177,7 +452,7 @@ struct TrackCard: View {
                 .foregroundStyle(Color.auraSecondary)
                 .lineLimit(1)
         }
-        .frame(width: 156, alignment: .leading)
+        .frame(width: cardSize, alignment: .leading)
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.16), value: hovering)
         .contextMenu {
@@ -191,10 +466,24 @@ struct TrackCard: View {
             } label: {
                 Label("添加到播放队列", systemImage: "text.append")
             }
+            Menu {
+                if model.library.playlists.isEmpty {
+                    Text("还没有歌单")
+                } else {
+                    ForEach(model.library.playlists) { playlist in
+                        Button(playlist.name) {
+                            model.addToPlaylist(track, playlistId: playlist.id)
+                        }
+                    }
+                }
+            } label: {
+                Label("添加到歌单", systemImage: "text.badge.plus")
+            }
             Button {
                 model.toggleFavorite(track)
             } label: {
-                Label(model.isFavorite(track) ? "取消收藏" : "添加到收藏", systemImage: "heart")
+                let fav = model.isFavorite(track)
+                Label(fav ? "取消喜爱" : "喜爱歌曲", systemImage: fav ? "star.slash" : "star")
             }
         }
     }
@@ -203,13 +492,14 @@ struct TrackCard: View {
 struct PlaylistCard: View {
     @Environment(AppModel.self) private var model
     let playlist: Playlist
+    var cardSize: CGFloat = 166
 
     @AuraState private var hovering = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 8) {
             ZStack(alignment: .bottomTrailing) {
-                PlaylistArtwork(playlist: playlist, size: 176, cornerRadius: 16)
+                PlaylistArtwork(playlist: playlist, size: cardSize, cornerRadius: 12)
                 Button {
                     if model.isPlayingPlaylist(playlist) {
                         model.togglePlayPause()
@@ -218,42 +508,40 @@ struct PlaylistCard: View {
                     }
                 } label: {
                     Image(systemName: model.isPlayingPlaylist(playlist) ? "pause.fill" : "play.fill")
-                        .font(.system(size: 16, weight: .bold))
+                        .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(Color.white)
-                        .frame(width: 40, height: 40)
+                        .frame(width: 36, height: 36)
                         .background(
                             Circle()
-                                .fill(LinearGradient.auraAccentGradient)
-                                .shadow(color: Color.auraAccent.opacity(0.45), radius: 10, y: 4)
+                                .fill(Color.auraAccent)
+                                .shadow(color: Color.auraAccent.opacity(0.40), radius: 8, y: 3)
                         )
                 }
                 .buttonStyle(.plain)
-                .padding(10)
+                .padding(9)
                 .opacity(hovering ? 1 : 0)
-                .scaleEffect(hovering ? 1 : 0.85)
+                .scaleEffect(hovering ? 1 : 0.86)
             }
-            .frame(width: 176, height: 176)
+            .frame(width: cardSize, height: cardSize)
             .scaleEffect(hovering ? 1.02 : 1)
             .contentShape(Rectangle())
             .onTapGesture {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    model.destination = .playlist(playlist.id)
-                }
+                model.navigate(to: .playlist(playlist.id))
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(playlist.name)
-                    .font(.aura(14, .semibold))
+                    .font(.aura(13.5, .semibold))
                     .foregroundStyle(Color.auraText)
                     .lineLimit(1)
-                Text("\(playlist.tracks.count) 首歌曲 · \(playlist.sourceDisplayName)")
+                Text("\(playlist.tracks.count) 首歌曲")
                     .font(.aura(12))
                     .foregroundStyle(Color.auraSecondary)
                     .lineLimit(1)
             }
         }
-        .frame(width: 176, alignment: .leading)
+        .frame(width: cardSize, alignment: .leading)
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.18), value: hovering)
+        .animation(.easeOut(duration: 0.16), value: hovering)
         .contextMenu {
             Button {
                 model.playPlaylist(playlist)

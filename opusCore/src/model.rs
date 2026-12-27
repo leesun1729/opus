@@ -231,3 +231,216 @@ pub struct CoverResult {
 pub struct WaveformResult {
     pub peaks: Vec<f32>,
 }
+
+// ───────────────────── Accounts & Discovery ─────────────────────
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct AccountProfile {
+    pub platform: String,
+    pub user_id: String,
+    pub nickname: String,
+    #[serde(default)]
+    pub avatar_url: String,
+    #[serde(default)]
+    pub signature: String,
+    #[serde(default)]
+    pub vip_label: String,
+    #[serde(default)]
+    pub level: i32,
+    #[serde(default)]
+    pub playlist_count: usize,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct AccountsState {
+    #[serde(default)]
+    pub netease: Option<AccountProfile>,
+    #[serde(default)]
+    pub kugou: Option<AccountProfile>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct QrLoginStart {
+    pub platform: String,
+    pub key: String,
+    pub qr_url: String,
+    #[serde(default)]
+    pub qr_image_url: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct QrLoginPoll {
+    pub platform: String,
+    /// One of `"waiting"`, `"scanned"`, `"authorized"`, `"expired"`.
+    pub status: String,
+    #[serde(default)]
+    pub message: String,
+    #[serde(default)]
+    pub nickname: Option<String>,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+    #[serde(default)]
+    pub profile: Option<AccountProfile>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct RemotePlaylistSummary {
+    pub id: String,
+    pub source: String,
+    pub name: String,
+    #[serde(default)]
+    pub creator: String,
+    #[serde(default)]
+    pub cover_url: String,
+    #[serde(default)]
+    pub track_count: usize,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub is_user_owned: bool,
+    #[serde(default)]
+    pub is_favorites: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RemotePlaylistDetail {
+    pub playlist: RemotePlaylistSummary,
+    pub tracks: Vec<Track>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct DiscoveryFeed {
+    #[serde(default)]
+    pub daily_songs: Vec<Track>,
+    #[serde(default)]
+    pub radar_songs: Vec<Track>,
+    #[serde(default)]
+    pub recommended_songs: Vec<Track>,
+    #[serde(default)]
+    pub recommended_playlists: Vec<RemotePlaylistSummary>,
+    #[serde(default)]
+    pub netease_playlists: Vec<RemotePlaylistSummary>,
+    #[serde(default)]
+    pub kugou_playlists: Vec<RemotePlaylistSummary>,
+    #[serde(default)]
+    pub notice: Option<String>,
+}
+
+/// Cross-source hints packed transparently into `Track.extra` as JSON.
+/// Backward-compatible with legacy plain-string `extra` (QQ `strMediaMid`,
+/// Kugou `album_id`), which maps to `raw`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct TrackHints {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qq_mid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ncm_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bili_bvid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bili_hires: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amll_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_amll: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clean_meta: Option<bool>,
+}
+
+impl TrackHints {
+    pub fn parse(extra: Option<&str>) -> Self {
+        let Some(s) = extra.map(str::trim).filter(|s| !s.is_empty()) else {
+            return Self::default();
+        };
+        if s.starts_with('{') {
+            if let Ok(parsed) = serde_json::from_str::<TrackHints>(s) {
+                return parsed;
+            }
+        }
+        Self {
+            raw: Some(s.to_string()),
+            ..Self::default()
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.raw.is_none()
+            && self.qq_mid.is_none()
+            && self.ncm_id.is_none()
+            && self.bili_bvid.is_none()
+            && self.bili_hires.is_none()
+            && self.amll_file.is_none()
+            && self.has_amll.is_none()
+            && self.clean_meta.is_none()
+    }
+
+    pub fn encode(&self) -> Option<String> {
+        if self.is_empty() {
+            return None;
+        }
+        if self.qq_mid.is_none()
+            && self.ncm_id.is_none()
+            && self.bili_bvid.is_none()
+            && self.bili_hires.is_none()
+            && self.amll_file.is_none()
+            && self.has_amll.is_none()
+            && self.clean_meta.is_none()
+        {
+            return self.raw.clone();
+        }
+        serde_json::to_string(self).ok()
+    }
+}
+
+/// Fold Unicode mathematical bold/italic/sans-serif/fullwidth ASCII characters
+/// (e.g. `𝐇𝐢-𝐑𝐞𝐬`, `Ｈｉ－Ｒｅｓ`, `ＦＬＡＣ`, `４Ｋ`) into plain ASCII so quality
+/// tags and noisy video titles parse consistently.
+pub fn fold_styled_ascii(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        let cp = ch as u32;
+        let mapped = match cp {
+            // Fullwidth ASCII variants U+FF01..=U+FF5E
+            0xFF01..=0xFF5E => char::from_u32(cp - 0xFF01 + 0x21),
+            // Mathematical Alphanumeric Symbols (Bold / Italic / Sans / Mono, etc.)
+            0x1D400..=0x1D419 => char::from_u32(cp - 0x1D400 + 'A' as u32),
+            0x1D41A..=0x1D433 => char::from_u32(cp - 0x1D41A + 'a' as u32),
+            0x1D434..=0x1D44D => char::from_u32(cp - 0x1D434 + 'A' as u32),
+            0x1D44E..=0x1D467 => char::from_u32(cp - 0x1D44E + 'a' as u32),
+            0x1D468..=0x1D481 => char::from_u32(cp - 0x1D468 + 'A' as u32),
+            0x1D482..=0x1D49B => char::from_u32(cp - 0x1D482 + 'a' as u32),
+            0x1D5A0..=0x1D5B9 => char::from_u32(cp - 0x1D5A0 + 'A' as u32),
+            0x1D5BA..=0x1D5D3 => char::from_u32(cp - 0x1D5BA + 'a' as u32),
+            0x1D5D4..=0x1D5ED => char::from_u32(cp - 0x1D5D4 + 'A' as u32),
+            0x1D5EE..=0x1D607 => char::from_u32(cp - 0x1D5EE + 'a' as u32),
+            0x1D608..=0x1D621 => char::from_u32(cp - 0x1D608 + 'A' as u32),
+            0x1D622..=0x1D63B => char::from_u32(cp - 0x1D622 + 'a' as u32),
+            0x1D63C..=0x1D655 => char::from_u32(cp - 0x1D63C + 'A' as u32),
+            0x1D656..=0x1D66F => char::from_u32(cp - 0x1D656 + 'a' as u32),
+            0x1D670..=0x1D689 => char::from_u32(cp - 0x1D670 + 'A' as u32),
+            0x1D68A..=0x1D6A3 => char::from_u32(cp - 0x1D68A + 'a' as u32),
+            0x1D7CE..=0x1D7D7 => char::from_u32(cp - 0x1D7CE + '0' as u32),
+            0x1D7D8..=0x1D7E1 => char::from_u32(cp - 0x1D7D8 + '0' as u32),
+            0x1D7E2..=0x1D7EB => char::from_u32(cp - 0x1D7E2 + '0' as u32),
+            0x1D7EC..=0x1D7F5 => char::from_u32(cp - 0x1D7EC + '0' as u32),
+            0x1D7F6..=0x1D7FF => char::from_u32(cp - 0x1D7F6 + '0' as u32),
+            _ => None,
+        };
+        out.push(mapped.unwrap_or(ch));
+    }
+    out
+}
+
+/// Detect whether a title advertises Hi-Res / lossless / audiophile quality
+/// (e.g. `【𝐇𝐢-𝐑𝐞𝐬无损音质】`, `[FLAC]`, `24bit/96kHz`, `无损母带`).
+pub fn has_hires_or_lossless_tag(title: &str) -> bool {
+    let lower = fold_styled_ascii(title).to_lowercase();
+    const TAGS: &[&str] = &[
+        "hi-res", "hires", "hi res", "无损", "flac", "母带", "24bit", "24-bit",
+        "96khz", "48khz", "192khz", "dsd", "hifi", "hi-fi", "杜比", "全景声",
+        "高音质", "cd音质", "sq音质", "hr音质", "alac", "wav",
+    ];
+    TAGS.iter().any(|t| lower.contains(t))
+}
