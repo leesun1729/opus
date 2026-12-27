@@ -9,6 +9,22 @@ struct PlaylistView: View {
             let backdropURL = !playlist.normalizedCoverUrl.isEmpty
                 ? playlist.normalizedCoverUrl
                 : playlist.tracks.first?.normalizedCoverUrl
+            let needsCollage = playlist.normalizedCoverUrl.isEmpty && playlist.tracks.count >= 2
+            let collageArt: (() -> AnyView)? = needsCollage ? {
+                let sample = Array(playlist.tracks.prefix(4))
+                return AnyView(
+                    VStack(spacing: 0) {
+                        HStack(spacing: 0) {
+                            collageCell(sample, index: 0, seed: playlist.name)
+                            collageCell(sample, index: 1, seed: playlist.name)
+                        }
+                        HStack(spacing: 0) {
+                            collageCell(sample, index: 2, seed: playlist.name)
+                            collageCell(sample, index: 3, seed: playlist.name)
+                        }
+                    }
+                )
+            } : nil
             CollectionDetailView(
                 eyebrow: eyebrow(for: playlist),
                 title: playlist.name,
@@ -20,6 +36,7 @@ struct PlaylistView: View {
                 isEditable: true,
                 backdropCoverURL: backdropURL,
                 backdropTrack: playlist.tracks.first,
+                fullBleedArt: collageArt,
                 onPlay: { model.playPlaylist(playlist) },
                 onShuffle: { model.playPlaylist(playlist, shuffled: true) },
                 onRename: { name in model.renamePlaylist(id: playlist.id, to: name) },
@@ -36,6 +53,15 @@ struct PlaylistView: View {
                 action: { model.destination = .home }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    @ViewBuilder
+    private func collageCell(_ tracks: [Track], index: Int, seed: String) -> some View {
+        if index < tracks.count, !tracks[index].normalizedCoverUrl.isEmpty {
+            FillRemoteArtworkView(url: tracks[index].normalizedCoverUrl, seed: tracks[index].title, maxPixel: 640)
+        } else {
+            ArtworkPalette.gradient(for: seed + "\(index)")
         }
     }
 
@@ -63,6 +89,25 @@ struct FavoritesView: View {
             emptyMessage: settings.t("点击歌曲右侧的星标，或在右键菜单里选择「喜爱歌曲」。", "Tap the star on any song to save it to Favorites."),
             presetBackdrop: .favorites,
             backdropPreset: .favorites,
+            fullBleedArt: {
+                AnyView(
+                    ZStack {
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.99, green: 0.28, blue: 0.48),
+                                Color(red: 0.72, green: 0.14, blue: 0.44),
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                        Image(systemName: "star.fill")
+                            .font(.system(size: 132, weight: .bold))
+                            .foregroundStyle(Color.white.opacity(0.26))
+                            .shadow(color: .black.opacity(0.18), radius: 22, y: 8)
+                            .offset(y: -26)
+                    }
+                )
+            },
             onPlay: { model.playContext(tracks, startingAt: 0) },
             onShuffle: { model.shufflePlay(tracks) }
         ) {
@@ -87,6 +132,25 @@ struct RecentView: View {
             emptyMessage: settings.t("播放过的歌曲会在这里出现，最多保留 40 首。", "Songs you play will appear here (up to 40 tracks)."),
             presetBackdrop: .recent,
             backdropPreset: .recent,
+            fullBleedArt: {
+                AnyView(
+                    ZStack {
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.20, green: 0.48, blue: 0.98),
+                                Color(red: 0.12, green: 0.24, blue: 0.68),
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                        Image(systemName: "clock.fill")
+                            .font(.system(size: 132, weight: .bold))
+                            .foregroundStyle(Color.white.opacity(0.26))
+                            .shadow(color: .black.opacity(0.18), radius: 22, y: 8)
+                            .offset(y: -26)
+                    }
+                )
+            },
             onPlay: { model.playContext(tracks, startingAt: 0) },
             onShuffle: { model.shufflePlay(tracks) }
         ) {

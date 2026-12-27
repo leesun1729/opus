@@ -185,15 +185,15 @@ struct RootView: View {
         .tabViewBottomAccessory {
             IOSMiniPlayerAccessory()
         }
-        .sheet(isPresented: Binding(
+        .fullScreenCover(isPresented: Binding(
             get: { model.isNowPlayingPresented },
             set: { model.isNowPlayingPresented = $0 }
         )) {
             NowPlayingView(artworkNamespace: artworkNamespace)
                 .environment(model)
                 .environment(settings)
-                .presentationDragIndicator(.hidden)
-                .presentationBackground(Color(red: 0.06, green: 0.055, blue: 0.08))
+                .presentationBackground(.clear)
+                .preferredColorScheme(.dark)
         }
     }
 

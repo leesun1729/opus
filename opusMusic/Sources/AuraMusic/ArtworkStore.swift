@@ -332,19 +332,24 @@ enum ArtworkSoftenedCoverRenderer {
             return nil
         }
         let w = CGFloat(targetWidth)
-        let ch = CGFloat(coverHeight)
-        let th = CGFloat(totalHeight)
-        let extH = th - ch
+        let h = CGFloat(totalHeight)
+        let canvasRect = CGRect(x: 0, y: 0, width: w, height: h)
 
+        // Preserve exact original aspect ratio inside a centered upper hero region
+        // (zero cropping, zero zooming, zero distortion for 1:1, 16:9, 3:4, etc.).
         let srcW = CGFloat(cgImage.width)
         let srcH = CGFloat(cgImage.height)
-        let fit = max(w / srcW, ch / srcH)
-        let drawW = srcW * fit
-        let drawH = srcH * fit
+        let srcAspect = srcW / srcH
+        let maxBoxW: CGFloat = srcAspect > 1.15 ? (w * 0.78) : (w * 0.63)
+        let maxBoxH: CGFloat = h * 0.54
+        let fit = min(maxBoxW / srcW, maxBoxH / srcH)
+        let drawW = max(1, srcW * fit)
+        let drawH = max(1, srcH * fit)
         let drawX = (w - drawW) * 0.5
-        // Slightly bias vertical crop toward upper-center so artist portraits keep heads uncropped.
-        let excessH = max(0, drawH - ch)
-        let drawY = extH - excessH * 0.78
+        let centerFromTop = h * 0.415
+        let topFromTop = centerFromTop - drawH * 0.5
+        let drawY = h - topFromTop - drawH // CG bottom-left origin
+        let coverRect = CGRect(x: drawX, y: drawY, width: drawW, height: drawH)
 
         guard let cgCtx = CGContext(
             data: nil,
@@ -359,20 +364,29 @@ enum ArtworkSoftenedCoverRenderer {
         }
         cgCtx.interpolationQuality = .high
 
-        // Main sharp cover in top band (CG bottom-left origin: y in [extH, th]).
-        cgCtx.saveGState()
-        cgCtx.clip(to: CGRect(x: 0, y: extH, width: w, height: ch))
-        cgCtx.draw(cgImage, in: CGRect(x: drawX, y: drawY, width: drawW, height: drawH))
-        cgCtx.restoreGState()
-
-        // Vertically mirrored reflection below lower edge (y in [0, extH]) for seamless blur.
-        if extH > 0 {
-            cgCtx.saveGState()
-            cgCtx.clip(to: CGRect(x: 0, y: 0, width: w, height: extH))
-            cgCtx.translateBy(x: 0, y: 2 * extH)
-            cgCtx.scaleBy(x: 1, y: -1)
-            cgCtx.draw(cgImage, in: CGRect(x: drawX, y: drawY, width: drawW, height: drawH))
-            cgCtx.restoreGState()
+        // 5x5 seamless mirrored tiling around `coverRect` so all 4 sides and corners
+        // radiate outward with C0 color continuity to every edge of the canvas.
+        for iy in -2...2 {
+            for ix in -2...2 {
+                let tileRect = CGRect(
+                    x: drawX + CGFloat(ix) * drawW,
+                    y: drawY + CGFloat(iy) * drawH,
+                    width: drawW,
+                    height: drawH
+                )
+                guard tileRect.intersects(canvasRect) else { continue }
+                cgCtx.saveGState()
+                cgCtx.clip(to: tileRect)
+                let flipX = (abs(ix) % 2) == 1
+                let flipY = (abs(iy) % 2) == 1
+                cgCtx.translateBy(
+                    x: flipX ? tileRect.maxX : tileRect.minX,
+                    y: flipY ? tileRect.maxY : tileRect.minY
+                )
+                cgCtx.scaleBy(x: flipX ? -1 : 1, y: flipY ? -1 : 1)
+                cgCtx.draw(cgImage, in: CGRect(x: 0, y: 0, width: drawW, height: drawH))
+                cgCtx.restoreGState()
+            }
         }
 
         guard let baseCG = cgCtx.makeImage() else { return nil }
@@ -380,39 +394,74 @@ enum ArtworkSoftenedCoverRenderer {
         let extent = input.extent
         let scale = max(1.0, w / 390.0)
 
-        func ramp(from topFrac: CGFloat, to botFrac: CGFloat) -> CIImage? {
-            let grad = CIFilter.smoothLinearGradient()
-            grad.point0 = CGPoint(x: 0, y: extent.maxY - topFrac * ch)
-            grad.point1 = CGPoint(x: 0, y: extent.maxY - botFrac * ch)
-            grad.color0 = .black
-            grad.color1 = .white
-            return grad.outputImage
+        func makeMask(insetFrac: CGFloat, cornerFrac: CGFloat, blurRadius: CGFloat) -> CIImage? {
+            let graySpace = CGColorSpaceCreateDeviceGray()
+            guard let maskCtx = CGContext(
+                data: nil,
+                width: targetWidth,
+                height: totalHeight,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: graySpace,
+                bitmapInfo: CGImageAlphaInfo.none.rawValue
+            ) else {
+                return nil
+            }
+            maskCtx.setFillColor(gray: 1.0, alpha: 1.0)
+            maskCtx.fill(canvasRect)
+
+            let insetRect = coverRect.insetBy(dx: drawW * insetFrac, dy: drawH * insetFrac)
+            if insetRect.width > 1 && insetRect.height > 1 {
+                let corner = min(insetRect.width, insetRect.height) * cornerFrac
+                let path = CGPath(
+                    roundedRect: insetRect,
+                    cornerWidth: corner,
+                    cornerHeight: corner,
+                    transform: nil
+                )
+                maskCtx.setFillColor(gray: 0.0, alpha: 1.0)
+                maskCtx.addPath(path)
+                maskCtx.fillPath()
+            }
+            guard let maskCG = maskCtx.makeImage() else { return nil }
+            return CIImage(cgImage: maskCG)
+                .clampedToExtent()
+                .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: blurRadius])
+                .cropped(to: extent)
         }
 
-        guard let depth = ramp(from: 337.0 / 400.0, to: 390.0 / 400.0),
-              let transition = ramp(from: 304.0 / 400.0, to: 348.0 / 400.0) else {
+        // 3-stage progressive optical blur gradient (0 -> 7 -> 19 -> 42pt) that gently
+        // feathers ~5% of the cover's outer rim to completely dissolve rectangular edges
+        // while keeping the core original cover sharp at its exact aspect ratio.
+        guard let mask1 = makeMask(insetFrac: 0.05, cornerFrac: 0.10, blurRadius: 13.0 * scale),
+              let mask2 = makeMask(insetFrac: 0.01, cornerFrac: 0.12, blurRadius: 20.0 * scale),
+              let mask3 = makeMask(insetFrac: -0.04, cornerFrac: 0.16, blurRadius: 32.0 * scale) else {
             return PlatformImage.from(cgImage: baseCG)
         }
 
         let clamped = input.clampedToExtent()
-        let blurSoft = clamped.applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 3.5 * scale]).cropped(to: extent)
-        let blurDeep = clamped.applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 12.0 * scale]).cropped(to: extent)
-        let blurredLayer = blurDeep.applyingFilter("CIBlendWithMask", parameters: [
-            kCIInputBackgroundImageKey: blurSoft,
-            kCIInputMaskImageKey: depth,
-        ])
-        let dimmedLayer = blurredLayer.applyingFilter("CIColorMatrix", parameters: [
-            "inputRVector": CIVector(x: 0.94, y: 0, z: 0, w: 0),
-            "inputGVector": CIVector(x: 0, y: 0.94, z: 0, w: 0),
-            "inputBVector": CIVector(x: 0, y: 0, z: 0.94, w: 0),
-        ])
-        let lowerSoft = dimmedLayer.applyingFilter("CIBlendWithMask", parameters: [
-            kCIInputBackgroundImageKey: blurredLayer,
-            kCIInputMaskImageKey: depth,
-        ])
-        let composed = lowerSoft.applyingFilter("CIBlendWithMask", parameters: [
+        let blur1 = clamped
+            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 7.0 * scale])
+            .cropped(to: extent)
+        let blur2 = clamped
+            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 19.0 * scale])
+            .cropped(to: extent)
+        let blur3 = clamped
+            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 42.0 * scale])
+            .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.18])
+            .cropped(to: extent)
+
+        let stage1 = blur1.applyingFilter("CIBlendWithMask", parameters: [
             kCIInputBackgroundImageKey: input,
-            kCIInputMaskImageKey: transition,
+            kCIInputMaskImageKey: mask1,
+        ])
+        let stage2 = blur2.applyingFilter("CIBlendWithMask", parameters: [
+            kCIInputBackgroundImageKey: stage1,
+            kCIInputMaskImageKey: mask2,
+        ])
+        let composed = blur3.applyingFilter("CIBlendWithMask", parameters: [
+            kCIInputBackgroundImageKey: stage2,
+            kCIInputMaskImageKey: mask3,
         ]).cropped(to: extent)
 
         guard let rendered = context.createCGImage(composed, from: extent) else {
@@ -623,17 +672,17 @@ final class ArtworkStore {
 
     func cachedSoftenedCover(forURL url: String, bucketWidth: Int, coverHeight: Int) -> PlatformImage? {
         guard !url.isEmpty else { return nil }
-        return softenedCoverCache.object(forKey: "soft|\(url)|\(bucketWidth)x\(coverHeight)" as NSString)
+        return softenedCoverCache.object(forKey: "radial3|\(url)|\(bucketWidth)x\(coverHeight)" as NSString)
     }
 
     func softenedCover(forURL url: String, bucketWidth: Int, coverHeight: Int, totalHeight: Int) async -> PlatformImage? {
         guard !url.isEmpty else { return nil }
-        let key = "soft|\(url)|\(bucketWidth)x\(coverHeight)"
+        let key = "radial3|\(url)|\(bucketWidth)x\(coverHeight)"
         if let cached = softenedCoverCache.object(forKey: key as NSString) { return cached }
         if let existing = softenedInflight[key] { return await existing.value }
         let task = Task { [weak self] () -> PlatformImage? in
             guard let self else { return nil }
-            let fetchPx = min(1024, max(512, bucketWidth))
+            let fetchPx = min(1280, max(768, bucketWidth))
             guard let source = await self.image(forURL: url, maxPixel: fetchPx),
                   let cg = source.underlyingCGImage else { return nil }
             let rendered = await Task.detached(priority: .utility) {

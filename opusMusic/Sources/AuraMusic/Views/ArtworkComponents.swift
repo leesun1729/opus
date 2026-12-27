@@ -583,6 +583,7 @@ struct ImmersiveFullBleedBackdrop<ArtworkContent: View>: View {
     let heroHeight: CGFloat
     let pageBackground: Color
     var softBlur: Bool = false
+    var useSquareWidthAspect: Bool = false
     var fadeStart: Double = 0.48
     @ViewBuilder let artwork: () -> ArtworkContent
 
@@ -592,10 +593,14 @@ struct ImmersiveFullBleedBackdrop<ArtworkContent: View>: View {
         let metrics = ImmersiveScrollMetrics(scrollDistance: -scrollOffset, reduceMotion: reduceMotion)
 
         GeometryReader { geo in
+            let resolvedHeroHeight = useSquareWidthAspect ? (geo.size.width * 1.16) : heroHeight
             ZStack(alignment: .top) {
+                pageBackground
+                    .frame(width: geo.size.width, height: geo.size.height)
+
                 if metrics.opacity > 0.001 {
                     artwork()
-                        .frame(width: geo.size.width, height: heroHeight)
+                        .frame(width: geo.size.width, height: resolvedHeroHeight)
                         .clipped()
                         .scaleEffect(softBlur ? 1.08 : 1.0)
                         .blur(radius: softBlur ? 26 : 0)
@@ -609,9 +614,8 @@ struct ImmersiveFullBleedBackdrop<ArtworkContent: View>: View {
                         .offset(y: min(0, scrollOffset) + metrics.parallaxOffset)
                 }
             }
-            .frame(width: geo.size.width, height: heroHeight, alignment: .top)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
-        .frame(height: heroHeight)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -637,10 +641,10 @@ struct SoftenedCoverHeroImage: View {
 
     var body: some View {
         let normURL = normalizedURL
-        let bucketW = isWide ? 1024 : 780
-        let coverH = Int(heroHeight)
-        let totalH = Int(heroHeight * 1.15)
-        let taskKey = "soft|\(normURL)|\(bucketW)x\(coverH)"
+        let bucketW = isWide ? 1024 : 1080
+        let coverH = bucketW
+        let totalH = Int((Double(bucketW) * 1.16).rounded())
+        let taskKey = "radial3|\(normURL)|\(bucketW)x\(totalH)"
         let image: PlatformImage? = {
             if loadedKey == taskKey, let loadedImage { return loadedImage }
             return ArtworkStore.shared.cachedSoftenedCover(forURL: normURL, bucketWidth: bucketW, coverHeight: coverH)

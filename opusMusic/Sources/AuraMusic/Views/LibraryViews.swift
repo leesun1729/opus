@@ -279,6 +279,7 @@ struct ArtistDetailView: View {
 #endif
     @AuraState private var scrollOffset: CGFloat = 0
     @AuraState private var extractedTheme: CoverBackdropColor? = nil
+    @AuraState private var containerWidth: CGFloat = 402
 
     private var isCompact: Bool {
 #if os(iOS)
@@ -339,15 +340,8 @@ struct ArtistDetailView: View {
 
                 if isCompact {
                     VStack(spacing: 14) {
-                        RemoteCoverView(
-                            url: info.coverUrl,
-                            seed: info.name,
-                            size: 196,
-                            isCircle: true,
-                            shadow: true,
-                            placeholderSymbol: "music.mic"
-                        )
-                        .overlay(Circle().strokeBorder(Color.white.opacity(0.28), lineWidth: 1.5))
+                        Color.clear
+                            .frame(height: max(235, containerWidth * 0.75))
 
                         VStack(spacing: 4) {
                             Text(info.name)
@@ -543,6 +537,9 @@ struct ArtistDetailView: View {
             .padding(.bottom, 124)
 #endif
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            if width > 0 { containerWidth = width }
+        }
         .onScrollGeometryChange(for: CGFloat.self) { geo in
             -(geo.contentOffset.y + geo.contentInsets.top)
         } action: { _, y in
@@ -550,13 +547,32 @@ struct ArtistDetailView: View {
         }
 #if os(iOS)
         .background {
-            AmbientCoverBackdropLayer(
-                backdrop: activeBackdrop,
-                heroHeight: heroHeight,
-                scrollOffset: scrollOffset
-            )
-            .ignoresSafeArea()
+            if isCompact {
+                ImmersiveFullBleedBackdrop(
+                    scrollOffset: scrollOffset,
+                    heroHeight: 466,
+                    pageBackground: theme.dimmed(by: shadeFactor),
+                    useSquareWidthAspect: true,
+                    fadeStart: 0.66
+                ) {
+                    SoftenedCoverHeroImage(
+                        url: normalizedCoverURL,
+                        seed: info.name,
+                        isWide: false
+                    )
+                }
+                .ignoresSafeArea()
+            } else {
+                AmbientCoverBackdropLayer(
+                    backdrop: activeBackdrop,
+                    heroHeight: heroHeight,
+                    scrollOffset: scrollOffset
+                )
+                .ignoresSafeArea()
+            }
         }
+        .ignoresSafeArea(edges: isCompact ? .top : [])
+        .scrollEdgeEffectHidden(isCompact, for: .top)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
@@ -1144,6 +1160,7 @@ struct DailyMixView: View {
             emptyMessage: settings.t("请检查网络连接或点击刷新重试。", "Check your connection and refresh."),
             presetBackdrop: .dailyMix,
             backdropPreset: .dailyMix,
+            fullBleedArt: { AnyView(DailyMixHeroBackground()) },
             onPlay: { model.playContext(songs, startingAt: 0) },
             onShuffle: { model.shufflePlay(songs) }
         ) {
@@ -1183,6 +1200,7 @@ struct RadarMixView: View {
             emptyMessage: settings.t("登录网易云音乐账号后可获取专属私人漫游推荐。", "Sign in with NetEase to unlock your personal radio."),
             presetBackdrop: .radarMix,
             backdropPreset: .radarMix,
+            fullBleedArt: { AnyView(RadarHeroBackground()) },
             onPlay: { model.playContext(songs, startingAt: 0) },
             onShuffle: { model.shufflePlay(songs) }
         ) {
@@ -1209,6 +1227,7 @@ struct RemotePlaylistDetailView: View {
     @AuraState private var scrollOffset: CGFloat = 0
     @AuraState private var extractedBackdrop: CoverBackdropColor? = nil
     @AuraState private var isDeletePresented = false
+    @AuraState private var containerWidth: CGFloat = 402
 
     private var isCompact: Bool {
 #if os(iOS)
@@ -1251,14 +1270,9 @@ struct RemotePlaylistDetailView: View {
                 // Crisp un-enlarged cover art over full-screen atmospheric backdrop
                 Group {
                     if isCompact {
-                        VStack(spacing: 14) {
-                            RemoteCoverView(
-                                url: coverURL,
-                                seed: resolvedSummary.name,
-                                size: 224,
-                                cornerRadius: 16,
-                                shadow: true
-                            )
+                        VStack(spacing: 10) {
+                            Color.clear
+                                .frame(height: max(250, containerWidth * 0.80))
                             headerText(
                                 resolvedSummary,
                                 trackCount: tracks.isEmpty ? resolvedSummary.trackCount : tracks.count,
@@ -1268,7 +1282,6 @@ struct RemotePlaylistDetailView: View {
                             )
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.top, 8)
                     } else {
                         HStack(alignment: .bottom, spacing: 26) {
                             RemoteCoverView(
@@ -1397,12 +1410,15 @@ struct RemotePlaylistDetailView: View {
             }
             .padding(.horizontal, isCompact ? 18 : 32)
 #if os(iOS)
-            .padding(.top, 12)
+            .padding(.top, isCompact ? 0 : 12)
             .padding(.bottom, 28)
 #else
             .padding(.top, 36)
             .padding(.bottom, 124)
 #endif
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            if width > 0 { containerWidth = width }
         }
         .onScrollGeometryChange(for: CGFloat.self) { geo in
             -(geo.contentOffset.y + geo.contentInsets.top)
@@ -1411,13 +1427,32 @@ struct RemotePlaylistDetailView: View {
         }
 #if os(iOS)
         .background {
-            AmbientCoverBackdropLayer(
-                backdrop: activeBackdrop,
-                heroHeight: heroHeight,
-                scrollOffset: scrollOffset
-            )
-            .ignoresSafeArea()
+            if isCompact {
+                ImmersiveFullBleedBackdrop(
+                    scrollOffset: scrollOffset,
+                    heroHeight: 466,
+                    pageBackground: palette.background,
+                    useSquareWidthAspect: true,
+                    fadeStart: 0.66
+                ) {
+                    SoftenedCoverHeroImage(
+                        url: coverURL,
+                        seed: resolvedSummary.name,
+                        isWide: false
+                    )
+                }
+                .ignoresSafeArea()
+            } else {
+                AmbientCoverBackdropLayer(
+                    backdrop: activeBackdrop,
+                    heroHeight: heroHeight,
+                    scrollOffset: scrollOffset
+                )
+                .ignoresSafeArea()
+            }
         }
+        .ignoresSafeArea(edges: isCompact ? .top : [])
+        .scrollEdgeEffectHidden(isCompact, for: .top)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbarColorScheme(palette.colorScheme, for: .navigationBar)

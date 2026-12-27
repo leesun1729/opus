@@ -282,7 +282,46 @@ final class AppModel {
             accounts = acct
         }
         isLoadingDiscovery = false
+#if os(iOS) && DEBUG
+        if let mode = ProcessInfo.processInfo.environment["AURA_IOS_PREVIEW"], !mode.isEmpty {
+            applyIOSPreviewMode(mode)
+        }
+#endif
     }
+
+#if os(iOS) && DEBUG
+    private func applyIOSPreviewMode(_ mode: String) {
+        switch mode {
+        case "remote_playlist":
+            let candidates = orderedSyncedCloudPlaylists + discovery.recommendedPlaylists
+            if let pl = candidates.first(where: { !$0.normalizedCoverUrl.isEmpty }) ?? candidates.first {
+                navigate(to: .remotePlaylist(pl))
+                loadRemotePlaylistIfNeeded(pl)
+            }
+        case "daily_mix":
+            navigate(to: .dailyMix)
+        case "artist":
+            if let artist = derivedArtists.first {
+                navigate(to: .artist(artist.name))
+            } else if let rawArtist = discovery.recommendedSongs.first?.artist, !rawArtist.isEmpty {
+                let primary = rawArtist.components(separatedBy: CharacterSet(charactersIn: "/、,&")).first?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? rawArtist
+                navigate(to: .artist(primary))
+            }
+        case "now_playing":
+            let songs = !discovery.recommendedSongs.isEmpty
+                ? discovery.recommendedSongs
+                : (!discovery.dailySongs.isEmpty ? discovery.dailySongs : allLibraryTracks)
+            if !songs.isEmpty {
+                playContext(songs, startingAt: 0)
+                showsLyrics = false
+                isNowPlayingPresented = true
+            }
+        default:
+            break
+        }
+    }
+#endif
 
     // MARK: - Navigation & Discovery Helpers
 

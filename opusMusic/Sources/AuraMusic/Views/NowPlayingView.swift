@@ -26,9 +26,20 @@ struct NowPlayingView: View {
     @AuraState private var backdropLoadedKey: String = ""
     @AuraState private var isImmersiveIdle = false
     @AuraState private var manualImmersiveActive = false
+    private enum DismissDragAxis {
+        case undecided
+        case active
+        case ignored
+    }
+
     @AuraState private var idleHideTask: Task<Void, Never>? = nil
     @AuraState private var activityMonitor: Any? = nil
     @AuraState private var compactVinylMode = false
+    @AuraState private var dragDismissOffset: CGFloat = 0
+    @AuraState private var dismissDragAxis: DismissDragAxis = .undecided
+    @AuraState private var dismissDragStartY: CGFloat = 0
+    @AuraState private var isDismissingBySwipe = false
+    @AuraState private var compactFullHeight: CGFloat = 900
 
     private var track: Track? { model.currentTrack }
 
@@ -89,11 +100,16 @@ struct NowPlayingView: View {
 
             GeometryReader { geo in
                 let isWideDesktop = geo.size.width >= 820
+                let fullHeight = max(1, geo.size.height)
+
                 ZStack {
-                    // Main player canvas
+                    // Main player canvas respects real hardware safe area automatically.
                     VStack(spacing: 0) {
                         if !isWideDesktop {
                             compactTopGrabber
+#if os(iOS)
+                                .gesture(verticalDismissGesture(fullHeight: fullHeight))
+#endif
                         }
                         if let track {
                             playerBody(track, backdrop: shownBackdrop, in: geo.size, isWideDesktop: isWideDesktop)
@@ -110,10 +126,20 @@ struct NowPlayingView: View {
                             .allowsHitTesting(!chromeHidden)
                     }
                 }
-                .frame(width: geo.size.width, height: geo.size.height)
+                .frame(width: geo.size.width, height: fullHeight)
+                .onAppear {
+                    compactFullHeight = fullHeight
+                }
+                .onChange(of: fullHeight) { _, newValue in
+                    compactFullHeight = newValue
+                }
 #if os(iOS)
                 .contentShape(Rectangle())
                 .onTapGesture { handleBackgroundTap() }
+                .gesture(
+                    verticalDismissGesture(fullHeight: fullHeight),
+                    isEnabled: !isWideDesktop && !model.showsLyrics && !model.isQueuePresented
+                )
                 .overlay {
                     if chromeHidden {
                         Color.clear
@@ -124,10 +150,16 @@ struct NowPlayingView: View {
 #endif
             }
         }
+        .modifier(SwipeDismissMaskModifier(cornerRadius: dragDismissOffset > 0.5 ? min(48, 28 + dragDismissOffset * 0.12) : 0))
+        .offset(y: dragDismissOffset)
         .environment(\.colorScheme, .dark)
         .animation(.easeInOut(duration: 0.45), value: artworkKey)
         .animation(.easeInOut(duration: 0.42), value: chromeHidden)
         .onAppear {
+            dragDismissOffset = 0
+            dismissDragAxis = .undecided
+            dismissDragStartY = 0
+            isDismissingBySwipe = false
             syncImmersiveMonitoring()
         }
         .onDisappear { stopImmersiveMonitoring(animated: false) }
@@ -454,7 +486,53 @@ struct NowPlayingView: View {
         }
     }
 
-    // MARK: - iOS Compact Top Grabber
+    // MARK: - iOS Compact Top Grabber & Interactive Swipe-Down Dismiss
+
+#if os(iOS)
+    private func verticalDismissGesture(fullHeight: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 8, coordinateSpace: .global)
+            .onChanged { value in
+                guard !isDismissingBySwipe else { return }
+                let t = value.translation
+                if dismissDragAxis == .undecided {
+                    guard hypot(t.width, t.height) >= 10 else { return }
+                    if t.height > 0 && t.height > abs(t.width) * 1.35 {
+                        dismissDragAxis = .active
+                        dismissDragStartY = t.height
+                    } else {
+                        dismissDragAxis = .ignored
+                        return
+                    }
+                }
+                guard dismissDragAxis == .active else { return }
+                dragDismissOffset = max(0, t.height - dismissDragStartY)
+            }
+            .onEnded { value in
+                defer {
+                    dismissDragAxis = .undecided
+                    dismissDragStartY = 0
+                }
+                guard dismissDragAxis == .active, !isDismissingBySwipe else { return }
+                if dragDismissOffset > 110 || value.predictedEndTranslation.height > 280 {
+                    isDismissingBySwipe = true
+                    idleHideTask?.cancel()
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.96)) {
+                        dragDismissOffset = fullHeight + 80
+                    } completion: {
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        withTransaction(tx) {
+                            model.isNowPlayingPresented = false
+                        }
+                    }
+                } else {
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                        dragDismissOffset = 0
+                    }
+                }
+            }
+    }
+#endif
 
     private var compactTopGrabber: some View {
         VStack(spacing: 4) {
@@ -755,6 +833,10 @@ struct NowPlayingView: View {
             titleRow(track, compactHeader: true, bareActions: true)
         }
         .frame(width: width)
+        .contentShape(Rectangle())
+#if os(iOS)
+        .gesture(verticalDismissGesture(fullHeight: compactFullHeight))
+#endif
     }
 
     // MARK: - Living Album Artwork
@@ -2160,5 +2242,21 @@ private struct OutputPopover: View {
         .padding(16)
         .frame(width: 250)
         .background(Color.auraPopoverBg)
+    }
+}
+
+private struct SwipeDismissMaskModifier: ViewModifier {
+    let cornerRadius: CGFloat
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if cornerRadius > 0.5 {
+            content.mask {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .ignoresSafeArea()
+            }
+        } else {
+            content
+        }
     }
 }

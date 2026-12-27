@@ -42,6 +42,7 @@ struct CollectionDetailView<HeaderArt: View>: View {
     @AuraState private var isMissedExpanded = false
     @AuraState private var scrollOffset: CGFloat = 0
     @AuraState private var extractedBackdrop: CoverBackdropColor? = nil
+    @AuraState private var containerWidth: CGFloat = 402
 
     init(
         eyebrow: String,
@@ -168,12 +169,15 @@ struct CollectionDetailView<HeaderArt: View>: View {
             }
             .padding(.horizontal, isCompact ? 18 : 34)
 #if os(iOS)
-            .padding(.top, isCompact ? 12 : 12)
+            .padding(.top, isCompact ? 0 : 12)
             .padding(.bottom, 28)
 #else
             .padding(.top, 36)
             .padding(.bottom, 130)
 #endif
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            if width > 0 { containerWidth = width }
         }
         .onScrollGeometryChange(for: CGFloat.self) { geo in
             -(geo.contentOffset.y + geo.contentInsets.top)
@@ -182,13 +186,38 @@ struct CollectionDetailView<HeaderArt: View>: View {
         }
 #if os(iOS)
         .background {
-            AmbientCoverBackdropLayer(
-                backdrop: activeBackdrop,
-                heroHeight: heroHeight,
-                scrollOffset: scrollOffset
-            )
-            .ignoresSafeArea()
+            if isCompact {
+                ImmersiveFullBleedBackdrop(
+                    scrollOffset: scrollOffset,
+                    heroHeight: 466,
+                    pageBackground: palette.background,
+                    useSquareWidthAspect: true,
+                    fadeStart: 0.66
+                ) {
+                    if let fullBleedArt {
+                        fullBleedArt()
+                    } else if !normalizedBackdropURL.isEmpty {
+                        SoftenedCoverHeroImage(
+                            url: normalizedBackdropURL,
+                            seed: title,
+                            isWide: false
+                        )
+                    } else {
+                        ArtworkPalette.gradient(for: title)
+                    }
+                }
+                .ignoresSafeArea()
+            } else {
+                AmbientCoverBackdropLayer(
+                    backdrop: activeBackdrop,
+                    heroHeight: heroHeight,
+                    scrollOffset: scrollOffset
+                )
+                .ignoresSafeArea()
+            }
         }
+        .ignoresSafeArea(edges: isCompact ? .top : [])
+        .scrollEdgeEffectHidden(isCompact, for: .top)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbarColorScheme(palette.colorScheme, for: .navigationBar)
@@ -274,33 +303,31 @@ struct CollectionDetailView<HeaderArt: View>: View {
     @ViewBuilder
     private func heroHeader(palette: CoverPagePalette) -> some View {
         if isCompact {
-            VStack(alignment: .center, spacing: 14) {
-                headerArt()
-                VStack(alignment: .center, spacing: 6) {
-                    Text(eyebrow.uppercased())
-                        .font(.system(size: 11, weight: .bold))
-                        .tracking(1.4)
+            VStack(alignment: .center, spacing: 6) {
+                Color.clear
+                    .frame(height: max(250, containerWidth * 0.80))
+                Text(eyebrow.uppercased())
+                    .font(.system(size: 11, weight: .bold))
+                    .tracking(1.4)
+                    .foregroundStyle(palette.secondaryText)
+                Text(title)
+                    .font(.system(size: 26, weight: .heavy))
+                    .foregroundStyle(palette.primaryText)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.7)
+                if let note, !note.isEmpty {
+                    Text(note)
+                        .font(.aura(12.5))
                         .foregroundStyle(palette.secondaryText)
-                    Text(title)
-                        .font(.system(size: 26, weight: .heavy))
-                        .foregroundStyle(palette.primaryText)
                         .multilineTextAlignment(.center)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.7)
-                    if let note, !note.isEmpty {
-                        Text(note)
-                            .font(.aura(12.5))
-                            .foregroundStyle(palette.secondaryText)
-                            .multilineTextAlignment(.center)
-                            .lineSpacing(2)
-                    }
-                    Text(meta)
-                        .font(.aura(12.5, .medium))
-                        .foregroundStyle(palette.secondaryText)
+                        .lineSpacing(2)
                 }
+                Text(meta)
+                    .font(.aura(12.5, .medium))
+                    .foregroundStyle(palette.secondaryText)
             }
             .frame(maxWidth: .infinity)
-            .padding(.top, 8)
         } else {
             HStack(alignment: .bottom, spacing: 26) {
                 headerArt()
