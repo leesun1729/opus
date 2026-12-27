@@ -1,6 +1,426 @@
 import CoreImage
+import CoreImage.CIFilterBuiltins
 import Foundation
 import ImageIO
+import SwiftUI
+
+// MARK: - Perceptual Color Math (sRGB / Linear / OKLab / APCA)
+
+enum CoverColorMath {
+    static func sRGBToLinear(_ value: Double) -> Double {
+        value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+    }
+
+    static func linearToSRGB(_ value: Double) -> Double {
+        let v = min(max(value, 0), 1)
+        return v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1.0 / 2.4) - 0.055
+    }
+
+    static func linearToOKLab(r: Double, g: Double, b: Double) -> (l: Double, a: Double, b: Double) {
+        let l = cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+        let m = cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+        let s = cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+        return (
+            l: 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+            a: 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+            b: 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+        )
+    }
+
+    static func oklabToLinearSRGB(l: Double, a: Double, b: Double) -> (r: Double, g: Double, b: Double) {
+        let lRoot = l + 0.3963377774 * a + 0.2158037573 * b
+        let mRoot = l - 0.1055613458 * a - 0.0638541728 * b
+        let sRoot = l - 0.0894841775 * a - 1.2914855480 * b
+        let l3 = lRoot * lRoot * lRoot
+        let m3 = mRoot * mRoot * mRoot
+        let s3 = sRoot * sRoot * sRoot
+        return (
+            r: 4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3,
+            g: -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3,
+            b: -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3
+        )
+    }
+
+    static func apcaLuminance(linearRed r: Double, green g: Double, blue b: Double) -> Double {
+        let rc = pow(linearToSRGB(r), 2.4)
+        let gc = pow(linearToSRGB(g), 2.4)
+        let bc = pow(linearToSRGB(b), 2.4)
+        return 0.2126729 * rc + 0.7151522 * gc + 0.0721750 * bc
+    }
+
+    static func apcaContrast(text: Double, background: Double) -> Double {
+        func clamp(_ y: Double) -> Double {
+            let clamped = max(0, y)
+            return clamped > 0.022 ? clamped : clamped + pow(0.022 - clamped, 1.414)
+        }
+        let yText = clamp(text)
+        let yBg = clamp(background)
+        guard abs(yBg - yText) >= 0.0005 else { return 0 }
+        if yBg > yText {
+            let sapc = (pow(yBg, 0.56) - pow(yText, 0.57)) * 1.14
+            return sapc < 0.1 ? 0 : (sapc - 0.027) * 100
+        }
+        let sapc = (pow(yBg, 0.65) - pow(yText, 0.62)) * 1.14
+        return sapc > -0.1 ? 0 : (sapc + 0.027) * 100
+    }
+}
+
+struct CoverBackdropColor: Equatable, Sendable {
+    let red: Double
+    let green: Double
+    let blue: Double
+
+    static let dailyMix = CoverBackdropColor(red: 223.0 / 255.0, green: 79.0 / 255.0, blue: 130.0 / 255.0)
+    static let radarMix = CoverBackdropColor(red: 247.0 / 255.0, green: 83.0 / 255.0, blue: 45.0 / 255.0)
+    static let favorites = CoverBackdropColor(red: 204.0 / 255.0, green: 42.0 / 255.0, blue: 86.0 / 255.0)
+    static let recent = CoverBackdropColor(red: 36.0 / 255.0, green: 74.0 / 255.0, blue: 172.0 / 255.0)
+
+    private static let fallbackSeeds: [CoverBackdropColor] = [
+        CoverBackdropColor(red: 0.24, green: 0.20, blue: 0.34),
+        CoverBackdropColor(red: 0.14, green: 0.22, blue: 0.36),
+        CoverBackdropColor(red: 0.34, green: 0.18, blue: 0.24),
+        CoverBackdropColor(red: 0.14, green: 0.28, blue: 0.28),
+        CoverBackdropColor(red: 0.28, green: 0.22, blue: 0.18),
+        CoverBackdropColor(red: 0.22, green: 0.18, blue: 0.30),
+    ]
+
+    static func fallback(seed: String) -> CoverBackdropColor {
+        var hash: UInt32 = 2_166_136_261
+        for scalar in seed.unicodeScalars {
+            hash = (hash &* 31 &+ scalar.value) & 0x7FFF_FFFF
+        }
+        return fallbackSeeds[Int(hash) % fallbackSeeds.count]
+    }
+
+    var color: Color {
+        Color(.sRGB, red: red, green: green, blue: blue)
+    }
+
+    var linearRGB: (Double, Double, Double) {
+        (
+            CoverColorMath.sRGBToLinear(red),
+            CoverColorMath.sRGBToLinear(green),
+            CoverColorMath.sRGBToLinear(blue)
+        )
+    }
+
+    var chroma: Double {
+        max(red, green, blue) - min(red, green, blue)
+    }
+
+    /// Uses APCA perceptual contrast so saturated mid-tones keep crisp white text.
+    var colorScheme: ColorScheme {
+        let (r, g, b) = linearRGB
+        let bg = CoverColorMath.apcaLuminance(linearRed: r, green: g, blue: b)
+        let white = abs(CoverColorMath.apcaContrast(text: 1, background: bg))
+        let black = abs(CoverColorMath.apcaContrast(text: 0, background: bg))
+        return white >= black ? .dark : .light
+    }
+
+    func dimmed(by factor: Double) -> Color {
+        let (r, g, b) = linearRGB
+        let linearFactor = pow(max(0, factor), 2.2)
+        return Color(.sRGBLinear, red: r * linearFactor, green: g * linearFactor, blue: b * linearFactor)
+    }
+
+    struct Cluster: Sendable {
+        let color: CoverBackdropColor
+        let weight: Double
+    }
+
+    nonisolated static func clusters(from cgImage: CGImage, context: CIContext) -> [Cluster] {
+        autoreleasepool {
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return [] }
+            let input = CIImage(cgImage: cgImage)
+            let maxDim = max(input.extent.width, input.extent.height)
+            guard maxDim > 0 else { return [] }
+            let scale = min(1, 128.0 / maxDim)
+            let reduced = input.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            let filter = CIFilter.kMeans()
+            filter.inputImage = reduced
+            filter.extent = reduced.extent
+            filter.count = 8
+            filter.passes = 10
+            filter.perceptual = false
+            guard let output = filter.outputImage else { return [] }
+            var weighted = [Float](repeating: 0, count: 32)
+            context.render(output, toBitmap: &weighted, rowBytes: 128,
+                           bounds: output.extent, format: .RGBAf, colorSpace: space)
+            var colors = [Float](repeating: 0, count: 32)
+            context.render(output.settingAlphaOne(in: output.extent), toBitmap: &colors, rowBytes: 128,
+                           bounds: output.extent, format: .RGBAf, colorSpace: space)
+            return (0..<8).compactMap { idx in
+                let base = idx * 4
+                let w = Double(weighted[base + 3])
+                guard w > 0 else { return nil }
+                let c = CoverBackdropColor(
+                    red: min(1, max(0, Double(colors[base]))),
+                    green: min(1, max(0, Double(colors[base + 1]))),
+                    blue: min(1, max(0, Double(colors[base + 2])))
+                )
+                return Cluster(color: c, weight: w)
+            }
+        }
+    }
+
+    nonisolated static func extractDominant(from cgImage: CGImage, context: CIContext) -> CoverBackdropColor? {
+        clusters(from: cgImage, context: context).max { $0.weight < $1.weight }?.color
+    }
+
+    nonisolated static func extractArtistTheme(from cgImage: CGImage, context: CIContext) -> CoverBackdropColor? {
+        let all = clusters(from: cgImage, context: context)
+        let accents = all.filter { $0.weight >= 0.04 && $0.color.chroma >= 0.10 }
+        let selected = accents.max { $0.weight * $0.color.chroma < $1.weight * $1.color.chroma }
+            ?? all.max { $0.weight < $1.weight }
+        guard let color = selected?.color else { return nil }
+        let (r, g, b) = color.linearRGB
+        let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        let scale = luminance > 0.14 ? 0.14 / luminance : 1.0
+        return CoverBackdropColor(
+            red: CoverColorMath.linearToSRGB(r * scale),
+            green: CoverColorMath.linearToSRGB(g * scale),
+            blue: CoverColorMath.linearToSRGB(b * scale)
+        )
+    }
+}
+
+struct CoverPagePalette: Equatable, Sendable {
+    let backdrop: CoverBackdropColor
+    let isDark: Bool
+    let colorScheme: ColorScheme
+    let background: Color
+    let primaryText: Color
+    let secondaryText: Color
+    let iconColor: Color
+    let separator: Color
+    let controlFill: Color
+    let highlight: Color
+    let playButtonBackground: Color
+    let playButtonForeground: Color
+
+    init(backdrop: CoverBackdropColor, forceDark: Bool = false) {
+        self.backdrop = backdrop
+        let dark = forceDark || (backdrop.colorScheme == .dark)
+        self.isDark = dark
+        self.colorScheme = dark ? .dark : .light
+        self.background = backdrop.color
+        self.primaryText = dark ? Color.white : Color(white: 0.07)
+        self.playButtonBackground = dark ? Color.white : Color(white: 0.08)
+        self.playButtonForeground = backdrop.color
+
+        let (lr, lg, lb) = backdrop.linearRGB
+        let lab = CoverColorMath.linearToOKLab(r: lr, g: lg, b: lb)
+        let bgY = 0.2126 * lr + 0.7152 * lg + 0.0722 * lb
+
+        let textChroma = 0.28
+        let perceptualSecL = dark ? (lab.l + (1 - lab.l) * 0.64) : (lab.l * 0.56)
+        let contrastSecL = Self.lightnessForContrast(target: 4.5, l0: lab.l, a0: lab.a, b0: lab.b, bgY: bgY, isDark: dark, chromaScale: textChroma)
+        let secondaryL = dark ? min(0.92, max(perceptualSecL, contrastSecL)) : max(0.24, min(perceptualSecL, contrastSecL))
+        self.secondaryText = Self.colorFromOKLab(l: secondaryL, a0: lab.a, b0: lab.b, chromaScale: textChroma)
+
+        let iconChroma = 0.32
+        let perceptualIconL = lab.l + (secondaryL - lab.l) * 0.80
+        let contrastIconL = Self.lightnessForContrast(target: 3.1, l0: lab.l, a0: lab.a, b0: lab.b, bgY: bgY, isDark: dark, chromaScale: iconChroma)
+        let iconL: Double = dark
+            ? min(max(lab.l, secondaryL - 0.04), max(perceptualIconL, contrastIconL))
+            : max(min(lab.l, secondaryL + 0.04), min(perceptualIconL, contrastIconL))
+        self.iconColor = Self.colorFromOKLab(l: iconL, a0: lab.a, b0: lab.b, chromaScale: iconChroma)
+
+        self.separator = Self.surfaceColor(delta: 0.11, darkBoost: 0.16, chromaScale: 0.65, lab: lab, isDark: dark)
+        self.controlFill = Self.surfaceColor(delta: 0.08, darkBoost: 0.15, chromaScale: 0.72, lab: lab, isDark: dark)
+        self.highlight = Self.surfaceColor(delta: 0.065, darkBoost: 0.13, chromaScale: 0.78, lab: lab, isDark: dark)
+    }
+
+    private static func surfaceColor(
+        delta: Double,
+        darkBoost: Double,
+        chromaScale: Double,
+        lab: (l: Double, a: Double, b: Double),
+        isDark: Bool
+    ) -> Color {
+        let targetL: Double
+        if isDark {
+            let nearBlack = max(0, 1 - lab.l / 0.35)
+            targetL = min(0.96, lab.l + delta + darkBoost * nearBlack)
+        } else {
+            targetL = max(0.04, lab.l - delta)
+        }
+        return colorFromOKLab(l: targetL, a0: lab.a, b0: lab.b, chromaScale: chromaScale)
+    }
+
+    private static func lightnessForContrast(
+        target: Double,
+        l0: Double,
+        a0: Double,
+        b0: Double,
+        bgY: Double,
+        isDark: Bool,
+        chromaScale: Double
+    ) -> Double {
+        var low = isDark ? l0 : 0.0
+        var high = isDark ? 1.0 : l0
+        for _ in 0..<14 {
+            let mid = (low + high) * 0.5
+            let lin = inGamutLinear(l: mid, a: a0 * chromaScale, b: b0 * chromaScale)
+            let y = 0.2126 * lin.r + 0.7152 * lin.g + 0.0722 * lin.b
+            let cr = (max(y, bgY) + 0.05) / (min(y, bgY) + 0.05)
+            if isDark {
+                if cr < target { low = mid } else { high = mid }
+            } else {
+                if cr < target { high = mid } else { low = mid }
+            }
+        }
+        return isDark ? high : low
+    }
+
+    private static func colorFromOKLab(l: Double, a0: Double, b0: Double, chromaScale: Double) -> Color {
+        let lin = inGamutLinear(l: l, a: a0 * chromaScale, b: b0 * chromaScale)
+        return Color(
+            .sRGB,
+            red: CoverColorMath.linearToSRGB(lin.r),
+            green: CoverColorMath.linearToSRGB(lin.g),
+            blue: CoverColorMath.linearToSRGB(lin.b)
+        )
+    }
+
+    private static func inGamutLinear(l: Double, a: Double, b: Double) -> (r: Double, g: Double, b: Double) {
+        let cl = min(1, max(0, l))
+        let direct = CoverColorMath.oklabToLinearSRGB(l: cl, a: a, b: b)
+        if direct.r >= 0 && direct.r <= 1 && direct.g >= 0 && direct.g <= 1 && direct.b >= 0 && direct.b <= 1 {
+            return direct
+        }
+        var low = 0.0
+        var high = 1.0
+        for _ in 0..<12 {
+            let mid = (low + high) * 0.5
+            let c = CoverColorMath.oklabToLinearSRGB(l: cl, a: a * mid, b: b * mid)
+            if c.r >= 0 && c.r <= 1 && c.g >= 0 && c.g <= 1 && c.b >= 0 && c.b <= 1 {
+                low = mid
+            } else {
+                high = mid
+            }
+        }
+        let m = CoverColorMath.oklabToLinearSRGB(l: cl, a: a * low, b: b * low)
+        return (min(1, max(0, m.r)), min(1, max(0, m.g)), min(1, max(0, m.b)))
+    }
+}
+
+private struct CoverPagePaletteKey: EnvironmentKey {
+    static let defaultValue: CoverPagePalette? = nil
+}
+
+extension EnvironmentValues {
+    var coverPagePalette: CoverPagePalette? {
+        get { self[CoverPagePaletteKey.self] }
+        set { self[CoverPagePaletteKey.self] = newValue }
+    }
+}
+
+// MARK: - Progressive Lower-Edge Softened Cover Renderer
+
+enum ArtworkSoftenedCoverRenderer {
+    nonisolated static func renderSoftened(
+        cgImage: CGImage,
+        targetWidth: Int,
+        coverHeight: Int,
+        totalHeight: Int,
+        context: CIContext
+    ) -> PlatformImage? {
+        guard targetWidth > 0, coverHeight > 0, totalHeight >= coverHeight,
+              cgImage.width > 0, cgImage.height > 0,
+              let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else {
+            return nil
+        }
+        let w = CGFloat(targetWidth)
+        let ch = CGFloat(coverHeight)
+        let th = CGFloat(totalHeight)
+        let extH = th - ch
+
+        let srcW = CGFloat(cgImage.width)
+        let srcH = CGFloat(cgImage.height)
+        let fit = max(w / srcW, ch / srcH)
+        let drawW = srcW * fit
+        let drawH = srcH * fit
+        let drawX = (w - drawW) * 0.5
+        // Slightly bias vertical crop toward upper-center so artist portraits keep heads uncropped.
+        let excessH = max(0, drawH - ch)
+        let drawY = extH - excessH * 0.78
+
+        guard let cgCtx = CGContext(
+            data: nil,
+            width: targetWidth,
+            height: totalHeight,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return nil
+        }
+        cgCtx.interpolationQuality = .high
+
+        // Main sharp cover in top band (CG bottom-left origin: y in [extH, th]).
+        cgCtx.saveGState()
+        cgCtx.clip(to: CGRect(x: 0, y: extH, width: w, height: ch))
+        cgCtx.draw(cgImage, in: CGRect(x: drawX, y: drawY, width: drawW, height: drawH))
+        cgCtx.restoreGState()
+
+        // Vertically mirrored reflection below lower edge (y in [0, extH]) for seamless blur.
+        if extH > 0 {
+            cgCtx.saveGState()
+            cgCtx.clip(to: CGRect(x: 0, y: 0, width: w, height: extH))
+            cgCtx.translateBy(x: 0, y: 2 * extH)
+            cgCtx.scaleBy(x: 1, y: -1)
+            cgCtx.draw(cgImage, in: CGRect(x: drawX, y: drawY, width: drawW, height: drawH))
+            cgCtx.restoreGState()
+        }
+
+        guard let baseCG = cgCtx.makeImage() else { return nil }
+        let input = CIImage(cgImage: baseCG)
+        let extent = input.extent
+        let scale = max(1.0, w / 390.0)
+
+        func ramp(from topFrac: CGFloat, to botFrac: CGFloat) -> CIImage? {
+            let grad = CIFilter.smoothLinearGradient()
+            grad.point0 = CGPoint(x: 0, y: extent.maxY - topFrac * ch)
+            grad.point1 = CGPoint(x: 0, y: extent.maxY - botFrac * ch)
+            grad.color0 = .black
+            grad.color1 = .white
+            return grad.outputImage
+        }
+
+        guard let depth = ramp(from: 337.0 / 400.0, to: 390.0 / 400.0),
+              let transition = ramp(from: 304.0 / 400.0, to: 348.0 / 400.0) else {
+            return PlatformImage.from(cgImage: baseCG)
+        }
+
+        let clamped = input.clampedToExtent()
+        let blurSoft = clamped.applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 3.5 * scale]).cropped(to: extent)
+        let blurDeep = clamped.applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 12.0 * scale]).cropped(to: extent)
+        let blurredLayer = blurDeep.applyingFilter("CIBlendWithMask", parameters: [
+            kCIInputBackgroundImageKey: blurSoft,
+            kCIInputMaskImageKey: depth,
+        ])
+        let dimmedLayer = blurredLayer.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: 0.94, y: 0, z: 0, w: 0),
+            "inputGVector": CIVector(x: 0, y: 0.94, z: 0, w: 0),
+            "inputBVector": CIVector(x: 0, y: 0, z: 0.94, w: 0),
+        ])
+        let lowerSoft = dimmedLayer.applyingFilter("CIBlendWithMask", parameters: [
+            kCIInputBackgroundImageKey: blurredLayer,
+            kCIInputMaskImageKey: depth,
+        ])
+        let composed = lowerSoft.applyingFilter("CIBlendWithMask", parameters: [
+            kCIInputBackgroundImageKey: input,
+            kCIInputMaskImageKey: transition,
+        ]).cropped(to: extent)
+
+        guard let rendered = context.createCGImage(composed, from: extent) else {
+            return PlatformImage.from(cgImage: baseCG)
+        }
+        return PlatformImage.from(cgImage: rendered)
+    }
+}
 
 /// Loads and memoises cover art. Remote covers are fetched (with platform
 /// Referer headers) and cached on disk by AuraCore, then decoded off the main thread
@@ -13,8 +433,14 @@ final class ArtworkStore {
 
     private let cache = NSCache<NSString, PlatformImage>()
     private let backdropCache = NSCache<NSString, PlatformImage>()
+    private let softenedCoverCache = NSCache<NSString, PlatformImage>()
+    private var dominantColors: [String: CoverBackdropColor] = [:]
+    private var artistThemes: [String: CoverBackdropColor] = [:]
     private var inflight: [String: Task<PlatformImage?, Never>] = [:]
     private var backdropInflight: [String: Task<PlatformImage?, Never>] = [:]
+    private var dominantInflight: [String: Task<CoverBackdropColor?, Never>] = [:]
+    private var artistThemeInflight: [String: Task<CoverBackdropColor?, Never>] = [:]
+    private var softenedInflight: [String: Task<PlatformImage?, Never>] = [:]
     private var cachedBackingScale: CGFloat = 2.0
     private var screenObserver: NSObjectProtocol?
 
@@ -34,6 +460,9 @@ final class ArtworkStore {
         // Pre-blurred Now Playing backdrops are tiny (128x128); cap to 16 MB / 48 items.
         backdropCache.totalCostLimit = 16 * 1024 * 1024
         backdropCache.countLimit = 48
+        // Full-bleed softened detail covers are bounded to 24 MB / 24 items.
+        softenedCoverCache.totalCostLimit = 24 * 1024 * 1024
+        softenedCoverCache.countLimit = 24
         cachedBackingScale = PlatformScreen.backingScale
         screenObserver = NotificationCenter.default.addObserver(
             forName: PlatformScreen.scaleDidChangeNotification,
@@ -112,6 +541,119 @@ final class ArtworkStore {
 
     func cachedBlurredBackdrop(for track: Track) -> PlatformImage? {
         backdropCache.object(forKey: Self.cacheKey(for: track) as NSString)
+    }
+
+    // MARK: - Full-Screen Cover Backdrop Colors & Softened Hero Cache
+
+    func cachedDominantColor(forURL url: String) -> CoverBackdropColor? {
+        guard !url.isEmpty else { return nil }
+        return dominantColors["url:" + url]
+    }
+
+    func cachedDominantColor(for track: Track) -> CoverBackdropColor? {
+        dominantColors[Self.cacheKey(for: track)]
+    }
+
+    func dominantColor(forURL url: String) async -> CoverBackdropColor? {
+        guard !url.isEmpty else { return nil }
+        let key = "url:" + url
+        if let cached = dominantColors[key] { return cached }
+        if let existing = dominantInflight[key] { return await existing.value }
+        let task = Task { [weak self] () -> CoverBackdropColor? in
+            guard let self else { return nil }
+            guard let source = await self.image(forURL: url, maxPixel: 128),
+                  let cg = source.underlyingCGImage else { return nil }
+            let color = await Task.detached(priority: .utility) {
+                CoverBackdropColor.extractDominant(from: cg, context: Self.backdropCIContext)
+            }.value
+            if let color { self.dominantColors[key] = color }
+            return color
+        }
+        dominantInflight[key] = task
+        let result = await task.value
+        dominantInflight[key] = nil
+        return result
+    }
+
+    func dominantColor(for track: Track) async -> CoverBackdropColor? {
+        let key = Self.cacheKey(for: track)
+        if let cached = dominantColors[key] { return cached }
+        if let existing = dominantInflight[key] { return await existing.value }
+        let task = Task { [weak self] () -> CoverBackdropColor? in
+            guard let self else { return nil }
+            guard let source = await self.image(for: track, maxPixel: 128),
+                  let cg = source.underlyingCGImage else { return nil }
+            let color = await Task.detached(priority: .utility) {
+                CoverBackdropColor.extractDominant(from: cg, context: Self.backdropCIContext)
+            }.value
+            if let color { self.dominantColors[key] = color }
+            return color
+        }
+        dominantInflight[key] = task
+        let result = await task.value
+        dominantInflight[key] = nil
+        return result
+    }
+
+    func cachedArtistTheme(forURL url: String) -> CoverBackdropColor? {
+        guard !url.isEmpty else { return nil }
+        return artistThemes["url:" + url]
+    }
+
+    func artistTheme(forURL url: String) async -> CoverBackdropColor? {
+        guard !url.isEmpty else { return nil }
+        let key = "url:" + url
+        if let cached = artistThemes[key] { return cached }
+        if let existing = artistThemeInflight[key] { return await existing.value }
+        let task = Task { [weak self] () -> CoverBackdropColor? in
+            guard let self else { return nil }
+            guard let source = await self.image(forURL: url, maxPixel: 128),
+                  let cg = source.underlyingCGImage else { return nil }
+            let color = await Task.detached(priority: .utility) {
+                CoverBackdropColor.extractArtistTheme(from: cg, context: Self.backdropCIContext)
+            }.value
+            if let color { self.artistThemes[key] = color }
+            return color
+        }
+        artistThemeInflight[key] = task
+        let result = await task.value
+        artistThemeInflight[key] = nil
+        return result
+    }
+
+    func cachedSoftenedCover(forURL url: String, bucketWidth: Int, coverHeight: Int) -> PlatformImage? {
+        guard !url.isEmpty else { return nil }
+        return softenedCoverCache.object(forKey: "soft|\(url)|\(bucketWidth)x\(coverHeight)" as NSString)
+    }
+
+    func softenedCover(forURL url: String, bucketWidth: Int, coverHeight: Int, totalHeight: Int) async -> PlatformImage? {
+        guard !url.isEmpty else { return nil }
+        let key = "soft|\(url)|\(bucketWidth)x\(coverHeight)"
+        if let cached = softenedCoverCache.object(forKey: key as NSString) { return cached }
+        if let existing = softenedInflight[key] { return await existing.value }
+        let task = Task { [weak self] () -> PlatformImage? in
+            guard let self else { return nil }
+            let fetchPx = min(1024, max(512, bucketWidth))
+            guard let source = await self.image(forURL: url, maxPixel: fetchPx),
+                  let cg = source.underlyingCGImage else { return nil }
+            let rendered = await Task.detached(priority: .utility) {
+                ArtworkSoftenedCoverRenderer.renderSoftened(
+                    cgImage: cg,
+                    targetWidth: bucketWidth,
+                    coverHeight: coverHeight,
+                    totalHeight: totalHeight,
+                    context: Self.backdropCIContext
+                )
+            }.value
+            if let rendered {
+                self.softenedCoverCache.setObject(rendered, forKey: key as NSString, cost: rendered.estimatedPixelCost)
+            }
+            return rendered
+        }
+        softenedInflight[key] = task
+        let result = await task.value
+        softenedInflight[key] = nil
+        return result
     }
 
     /// Returns a pre-blurred 128px backdrop texture rendered once off the main

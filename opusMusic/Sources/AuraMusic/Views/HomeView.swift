@@ -41,7 +41,9 @@ struct HomeView: View {
     var body: some View {
         ScrollView(showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: 28) {
+#if os(macOS)
                 header
+#endif
                 if model.isBootstrapping && model.library.playlists.isEmpty && model.discovery.recommendedSongs.isEmpty {
                     loadingSkeleton
                 } else {
@@ -64,9 +66,44 @@ struct HomeView: View {
                     footerNote
                 }
             }
+#if os(iOS)
+            .padding(.top, 8)
+            .padding(.bottom, 28)
+#else
             .padding(.top, isCompact ? 14 : 34)
             .padding(.bottom, isCompact ? 176 : 124)
+#endif
         }
+#if os(iOS)
+        .background(AmbientBackground())
+        .navigationTitle(settings.t("主页", "Home"))
+        .navigationBarTitleDisplayMode(.large)
+        .refreshable {
+            await model.refreshDiscoveryAsync(showFeedback: false)
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if model.isLoadingDiscovery {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(Color.auraAccentSoft)
+                } else {
+                    Button {
+                        model.refreshDiscovery(showFeedback: true)
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 14, weight: .semibold))
+                    }
+                }
+                Button {
+                    model.isSettingsSheetPresented = true
+                } label: {
+                    AccountAvatarView(profile: model.accounts.primaryProfile, size: 32)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+#endif
     }
 
     // MARK: - Top Header (Unified Account + Settings Avatar Trigger)
@@ -198,7 +235,9 @@ struct HomeView: View {
             }
             .padding(.horizontal, horizontalPadding)
             .padding(.vertical, 6)
+            .scrollTargetLayout()
         }
+        .scrollTargetBehavior(.viewAligned)
         .padding(.vertical, -6)
     }
 
@@ -236,7 +275,9 @@ struct HomeView: View {
                     }
                 }
                 .padding(.horizontal, horizontalPadding)
+                .scrollTargetLayout()
             }
+            .scrollTargetBehavior(.viewAligned)
         }
     }
 

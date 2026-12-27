@@ -422,5 +422,254 @@ struct CompactPlayerBarView: View {
                 .strokeBorder(Color.auraStroke, lineWidth: 0.65)
                 .allowsHitTesting(false)
         )
+        .contentShape(Capsule())
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 8)
+                    .onEnded { value in
+                        let t = value.translation
+                        if t.height < -18 && abs(t.height) > abs(t.width) {
+                            withAnimation(.spring(response: 0.44, dampingFraction: 0.86)) {
+                                model.isNowPlayingPresented = true
+                            }
+                        }
+                    }
+            )
     }
 }
+
+#if os(iOS)
+/// Native iOS 26/27 `.tabViewBottomAccessory` mini-player.
+/// Intentionally omits any custom glass background so UIKit renders the native
+/// Liquid Glass capsule and morphs smoothly between `.expanded` and `.inline`.
+struct IOSMiniPlayerAccessory: View {
+    @Environment(AppModel.self) private var model
+    @Environment(AppSettings.self) private var settings
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    private var isInline: Bool { placement == .inline }
+    private var isRegular: Bool { horizontalSizeClass == .regular }
+
+    var body: some View {
+        if let track = model.currentTrack {
+            if isInline {
+                inlineActiveContent(track)
+            } else if isRegular {
+                regularExpandedContent(track)
+            } else {
+                compactExpandedContent(track)
+            }
+        } else {
+            idleContent
+        }
+    }
+
+    private func openNowPlaying() {
+        model.isQueuePresented = false
+        model.isNowPlayingPresented = true
+    }
+
+    private func startFallbackPlayback() {
+        let candidates = !model.discovery.dailySongs.isEmpty
+            ? model.discovery.dailySongs
+            : (!model.discovery.recommendedSongs.isEmpty ? model.discovery.recommendedSongs : model.allLibraryTracks)
+        guard !candidates.isEmpty else { return }
+        model.playContext(candidates, startingAt: 0)
+    }
+
+    private func inlineActiveContent(_ track: Track) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                openNowPlaying()
+            } label: {
+                HStack(spacing: 8) {
+                    ArtworkView(track: track, size: 30, cornerRadius: 6, shadow: false)
+                    Text(track.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color.auraText)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            playPauseButton(track, iconSize: 14, frameSize: 30)
+        }
+        .padding(.horizontal, 10)
+    }
+
+    private func compactExpandedContent(_ track: Track) -> some View {
+        HStack(spacing: 10) {
+            Button {
+                openNowPlaying()
+            } label: {
+                HStack(spacing: 10) {
+                    ArtworkView(track: track, size: 38, cornerRadius: 8, shadow: false)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(track.title)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Color.auraText)
+                            .lineLimit(1)
+                        Text(track.artist.isEmpty ? track.sourceLabel : track.artist)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.auraSecondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            playPauseButton(track, iconSize: 17, frameSize: 36)
+
+            Button {
+                model.next()
+            } label: {
+                Image(systemName: "forward.fill")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(Color.auraText)
+                    .frame(width: 32, height: 36)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14)
+    }
+
+    private func regularExpandedContent(_ track: Track) -> some View {
+        HStack(spacing: 16) {
+            Button {
+                openNowPlaying()
+            } label: {
+                HStack(spacing: 10) {
+                    ArtworkView(track: track, size: 38, cornerRadius: 8, shadow: false)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(track.title)
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(Color.auraText)
+                            .lineLimit(1)
+                        Text(track.artist.isEmpty ? track.sourceLabel : track.artist)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.auraSecondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: 12) {
+                Button {
+                    model.previous()
+                } label: {
+                    Image(systemName: "backward.fill")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(Color.auraText)
+                        .frame(width: 32, height: 34)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+
+                playPauseButton(track, iconSize: 17, frameSize: 36)
+
+                Button {
+                    model.next()
+                } label: {
+                    Image(systemName: "forward.fill")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(Color.auraText)
+                        .frame(width: 32, height: 34)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            HStack(spacing: 10) {
+                Spacer(minLength: 0)
+                Button {
+                    model.isQueuePresented = false
+                    model.showsLyrics = true
+                    model.isNowPlayingPresented = true
+                } label: {
+                    Image(systemName: "quote.bubble")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Color.auraText.opacity(0.84))
+                        .frame(width: 32, height: 34)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    model.isQueuePresented.toggle()
+                } label: {
+                    Image(systemName: "list.bullet")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Color.auraText.opacity(0.84))
+                        .frame(width: 32, height: 34)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .padding(.horizontal, 18)
+    }
+
+    private var idleContent: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: isInline ? 6 : 8, style: .continuous)
+                    .fill(Color.primary.opacity(0.08))
+                    .frame(width: isInline ? 30 : 38, height: isInline ? 30 : 38)
+                Image(systemName: "music.note")
+                    .font(.system(size: isInline ? 13 : 16, weight: .semibold))
+                    .foregroundStyle(Color.auraSecondary)
+            }
+
+            Text(settings.t("未在播放", "Not Playing"))
+                .font(.system(size: isInline ? 13 : 14, weight: .medium))
+                .foregroundStyle(Color.auraSecondary)
+                .lineLimit(1)
+
+            Spacer(minLength: 0)
+
+            Button {
+                startFallbackPlayback()
+            } label: {
+                Image(systemName: "play.fill")
+                    .font(.system(size: isInline ? 13.5 : 16, weight: .bold))
+                    .foregroundStyle(Color.auraText.opacity(0.82))
+                    .frame(width: isInline ? 30 : 36, height: isInline ? 30 : 36)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, isInline ? 10 : 14)
+    }
+
+    private func playPauseButton(_ track: Track, iconSize: CGFloat, frameSize: CGFloat) -> some View {
+        Button {
+            model.togglePlayPause()
+        } label: {
+            Group {
+                if model.pendingTrackKey == track.key {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(Color.auraText)
+                } else {
+                    Image(systemName: model.isPlaying(track) ? "pause.fill" : "play.fill")
+                        .font(.system(size: iconSize, weight: .bold))
+                        .foregroundStyle(Color.auraText)
+                }
+            }
+            .frame(width: frameSize, height: frameSize)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+#endif

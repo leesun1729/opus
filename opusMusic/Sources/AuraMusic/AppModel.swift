@@ -122,9 +122,34 @@ final class AppModel {
     var isQueuePresented = false
     var isNowPlayingPresented = false
     var isAccountSheetPresented = false
+    var isSettingsSheetPresented = false
     var isFullScreen = false
     var toast: ToastMessage?
     var navigationHistory: [Destination] = []
+
+#if os(iOS)
+    enum MobileTab: Hashable {
+        case home
+        case library
+        case search
+        // iPad sidebar tabs
+        case recentlyAdded
+        case artists
+        case albums
+        case songs
+        case allPlaylists
+        case favorites
+        case recent
+        case playlist(String)
+        case remotePlaylist(RemotePlaylistSummary)
+    }
+
+    var mobileTab: MobileTab = .home
+    var homeNavPath: [Destination] = []
+    var libraryNavPath: [Destination] = []
+    var searchNavPath: [Destination] = []
+    var iPadDetailNavPath: [Destination] = []
+#endif
 
     // Accounts & Discovery
     var accounts = AccountsState()
@@ -261,7 +286,95 @@ final class AppModel {
 
     // MARK: - Navigation & Discovery Helpers
 
+#if os(iOS)
+    func selectMobileTab(_ tab: MobileTab) {
+        if mobileTab == tab {
+            switch tab {
+            case .home: homeNavPath.removeAll()
+            case .library: libraryNavPath.removeAll()
+            case .search: searchNavPath.removeAll()
+            default: iPadDetailNavPath.removeAll()
+            }
+            return
+        }
+        mobileTab = tab
+        switch tab {
+        case .home:
+            destination = homeNavPath.last ?? .home
+        case .library:
+            destination = libraryNavPath.last ?? .recentlyAdded
+        case .search:
+            destination = searchNavPath.last ?? .search
+        case .recentlyAdded:
+            iPadDetailNavPath.removeAll()
+            destination = .recentlyAdded
+        case .artists:
+            iPadDetailNavPath.removeAll()
+            destination = .artists
+        case .albums:
+            iPadDetailNavPath.removeAll()
+            destination = .albums
+        case .songs:
+            iPadDetailNavPath.removeAll()
+            destination = .songs
+        case .allPlaylists:
+            iPadDetailNavPath.removeAll()
+            destination = .allPlaylists
+        case .favorites:
+            iPadDetailNavPath.removeAll()
+            destination = .favorites
+        case .recent:
+            iPadDetailNavPath.removeAll()
+            destination = .recent
+        case .playlist(let id):
+            iPadDetailNavPath.removeAll()
+            destination = .playlist(id)
+        case .remotePlaylist(let summary):
+            iPadDetailNavPath.removeAll()
+            destination = .remotePlaylist(summary)
+            loadRemotePlaylistIfNeeded(summary)
+        }
+    }
+
+    private func pushToActiveMobileTab(_ next: Destination) {
+        switch mobileTab {
+        case .home:
+            if homeNavPath.last != next { homeNavPath.append(next) }
+        case .library:
+            if libraryNavPath.last != next { libraryNavPath.append(next) }
+        case .search:
+            if searchNavPath.last != next { searchNavPath.append(next) }
+        default:
+            if iPadDetailNavPath.last != next { iPadDetailNavPath.append(next) }
+        }
+    }
+#endif
+
     func navigate(to next: Destination, recordHistory: Bool = true) {
+#if os(iOS)
+        switch next {
+        case .settings:
+            isSettingsSheetPresented = true
+            return
+        case .home:
+            mobileTab = .home
+            homeNavPath.removeAll()
+            destination = .home
+            return
+        case .search:
+            mobileTab = .search
+            searchNavPath.removeAll()
+            destination = .search
+            return
+        default:
+            pushToActiveMobileTab(next)
+            destination = next
+            if case .remotePlaylist(let summary) = next {
+                loadRemotePlaylistIfNeeded(summary)
+            }
+            return
+        }
+#else
         guard destination != next else { return }
         if recordHistory {
             navigationHistory.append(destination)
@@ -275,34 +388,67 @@ final class AppModel {
         if case .remotePlaylist(let summary) = next {
             loadRemotePlaylistIfNeeded(summary)
         }
+#endif
     }
 
     func navigateBack() {
+#if os(iOS)
+        switch mobileTab {
+        case .home:
+            if !homeNavPath.isEmpty { homeNavPath.removeLast() }
+            destination = homeNavPath.last ?? .home
+        case .library:
+            if !libraryNavPath.isEmpty { libraryNavPath.removeLast() }
+            destination = libraryNavPath.last ?? .recentlyAdded
+        case .search:
+            if !searchNavPath.isEmpty { searchNavPath.removeLast() }
+            destination = searchNavPath.last ?? .search
+        default:
+            if !iPadDetailNavPath.isEmpty { iPadDetailNavPath.removeLast() }
+            if let last = iPadDetailNavPath.last {
+                destination = last
+            }
+        }
+#else
         guard let previous = navigationHistory.popLast() else { return }
         withAnimation(.easeInOut(duration: 0.18)) {
             destination = previous
         }
+#endif
     }
 
     var canNavigateBack: Bool {
-        !navigationHistory.isEmpty
+#if os(iOS)
+        switch mobileTab {
+        case .home: return !homeNavPath.isEmpty
+        case .library: return !libraryNavPath.isEmpty
+        case .search: return !searchNavPath.isEmpty
+        default: return !iPadDetailNavPath.isEmpty
+        }
+#else
+        return !navigationHistory.isEmpty
+#endif
     }
 
     func refreshDiscovery(showFeedback: Bool = false) {
+        Task {
+            await refreshDiscoveryAsync(showFeedback: showFeedback)
+        }
+    }
+
+    func refreshDiscoveryAsync(showFeedback: Bool = false) async {
         guard !isLoadingDiscovery else { return }
         isLoadingDiscovery = true
-        Task {
-            let result = await runDetached { CoreBridge.shared.discoverHome() }
-            if case .success(let feed) = result {
-                discovery = feed
-            }
-            if case .success(let acct) = await runDetached({ CoreBridge.shared.accountsState() }) {
-                accounts = acct
-            }
-            isLoadingDiscovery = false
-            if showFeedback {
-                showToast("已刷新推荐与账号歌单", icon: "sparkles")
-            }
+        let result = await runDetached { CoreBridge.shared.discoverHome() }
+        if case .success(let feed) = result {
+            discovery = feed
+        }
+        if case .success(let acct) = await runDetached({ CoreBridge.shared.accountsState() }) {
+            accounts = acct
+        }
+        isLoadingDiscovery = false
+        if showFeedback {
+            showToast("已刷新推荐与账号歌单", icon: "sparkles")
         }
     }
 
@@ -1332,9 +1478,22 @@ final class AppModel {
         case .success:
             libraryMutationEpoch += 1
             library.playlists.removeAll { $0.id == id }
+#if os(iOS)
+            homeNavPath.removeAll { $0 == .playlist(id) }
+            libraryNavPath.removeAll { $0 == .playlist(id) }
+            searchNavPath.removeAll { $0 == .playlist(id) }
+            iPadDetailNavPath.removeAll { $0 == .playlist(id) }
+            if mobileTab == .playlist(id) {
+                mobileTab = .allPlaylists
+                destination = .allPlaylists
+            } else if destination == .playlist(id) {
+                destination = .home
+            }
+#else
             if destination == .playlist(id) {
                 withAnimation(.easeInOut(duration: 0.22)) { destination = .home }
             }
+#endif
             showToast("已删除歌单「\(target.name)」", icon: "trash.fill")
         case .failure(let error):
             showToast(error.message, icon: "exclamationmark.triangle.fill")

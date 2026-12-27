@@ -518,3 +518,155 @@ struct WaveformScrubber: View {
         .animation(.easeOut(duration: 0.15), value: hovering)
     }
 }
+
+// MARK: - Full-Screen Cover Backdrop & Smoothstep Dissolve Components
+
+struct ImmersiveScrollMetrics {
+    static let fadeStartDistance: CGFloat = 150
+    static let fadeSpanDistance: CGFloat = 330
+    static let maxBlurRadius: CGFloat = 52
+    static let parallaxFactor: CGFloat = 0.55
+
+    let fadeProgress: CGFloat
+    let blurRadius: CGFloat
+    let opacity: Double
+    let parallaxOffset: CGFloat
+
+    init(scrollDistance: CGFloat, reduceMotion: Bool) {
+        let upward = max(0, scrollDistance)
+        let progress = min(1, max(0, (upward - Self.fadeStartDistance) / Self.fadeSpanDistance))
+        self.fadeProgress = progress
+        self.blurRadius = reduceMotion ? 0 : Self.maxBlurRadius * progress
+        self.opacity = Double(1 - progress)
+        self.parallaxOffset = reduceMotion ? 0 : upward * Self.parallaxFactor
+    }
+}
+
+/// 33-stop smoothstep fade so the cover edge dissolves with zero visible seam.
+struct SmoothstepBackdropFade: View {
+    let color: Color
+    var startLocation: Double = 0.48
+    var endLocation: Double = 1.0
+
+    var body: some View {
+        let span = max(0.01, endLocation - startLocation)
+        let stops = (0...32).map { index -> Gradient.Stop in
+            let t = Double(index) / 32.0
+            let opacity = t * t * (3.0 - 2.0 * t)
+            return Gradient.Stop(color: color.opacity(opacity), location: startLocation + span * t)
+        }
+        LinearGradient(stops: stops, startPoint: .top, endPoint: .bottom)
+    }
+}
+
+/// Pinned full-bleed cover hero behind a `ScrollView` with pull-down stretch,
+/// upward parallax/blur/fade, and zero GPU overhead once scrolled past.
+struct ImmersiveFullBleedBackdrop<ArtworkContent: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let scrollOffset: CGFloat
+    let heroHeight: CGFloat
+    let pageBackground: Color
+    var softBlur: Bool = false
+    var fadeStart: Double = 0.48
+    @ViewBuilder let artwork: () -> ArtworkContent
+
+    var body: some View {
+        let pull = max(0, scrollOffset)
+        let magnification: CGFloat = reduceMotion ? 1.0 : (1.0 + pull / 440.0)
+        let metrics = ImmersiveScrollMetrics(scrollDistance: -scrollOffset, reduceMotion: reduceMotion)
+
+        GeometryReader { geo in
+            ZStack(alignment: .top) {
+                if metrics.opacity > 0.001 {
+                    artwork()
+                        .frame(width: geo.size.width, height: heroHeight)
+                        .clipped()
+                        .scaleEffect(softBlur ? 1.08 : 1.0)
+                        .blur(radius: softBlur ? 26 : 0)
+                        .clipped()
+                        .overlay {
+                            SmoothstepBackdropFade(color: pageBackground, startLocation: fadeStart)
+                        }
+                        .blur(radius: metrics.blurRadius)
+                        .opacity(metrics.opacity)
+                        .scaleEffect(magnification, anchor: .top)
+                        .offset(y: min(0, scrollOffset) + metrics.parallaxOffset)
+                }
+            }
+            .frame(width: geo.size.width, height: heroHeight, alignment: .top)
+        }
+        .frame(height: heroHeight)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Displays a pre-rendered progressively softened full-bleed cover image from
+/// `ArtworkStore` so the lower edge dissolves smoothly into the page palette.
+struct SoftenedCoverHeroImage: View {
+    let url: String
+    let seed: String
+    var heroHeight: CGFloat = 460
+    var isWide: Bool = false
+
+    @AuraState private var loadedImage: PlatformImage? = nil
+    @AuraState private var loadedKey: String = ""
+
+    private var normalizedURL: String {
+        let u = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        if u.hasPrefix("//") { return "https:" + u }
+        if u.hasPrefix("http://") { return "https://" + u.dropFirst(7) }
+        return u
+    }
+
+    var body: some View {
+        let normURL = normalizedURL
+        let bucketW = isWide ? 1024 : 780
+        let coverH = Int(heroHeight)
+        let totalH = Int(heroHeight * 1.15)
+        let taskKey = "soft|\(normURL)|\(bucketW)x\(coverH)"
+        let image: PlatformImage? = {
+            if loadedKey == taskKey { return loadedImage }
+            return ArtworkStore.shared.cachedSoftenedCover(forURL: normURL, bucketWidth: bucketW, coverHeight: coverH)
+        }()
+
+        ZStack {
+            ArtworkPalette.gradient(for: seed)
+            if let image {
+                Color.clear
+                    .overlay {
+                        Image(platformImage: image)
+                            .resizable()
+                            .scaledToFill()
+                    }
+                    .clipped()
+                    .transition(.opacity)
+            }
+        }
+        .clipped()
+        .task(id: taskKey) {
+            guard !normURL.isEmpty else {
+                loadedImage = nil
+                loadedKey = taskKey
+                return
+            }
+            if let cached = ArtworkStore.shared.cachedSoftenedCover(forURL: normURL, bucketWidth: bucketW, coverHeight: coverH) {
+                loadedImage = cached
+                loadedKey = taskKey
+                return
+            }
+            loadedKey = taskKey
+            let rendered = await ArtworkStore.shared.softenedCover(
+                forURL: normURL,
+                bucketWidth: bucketW,
+                coverHeight: coverH,
+                totalHeight: totalH
+            )
+            if !Task.isCancelled {
+                withAnimation(.easeOut(duration: 0.28)) {
+                    loadedImage = rendered
+                }
+            }
+        }
+    }
+}

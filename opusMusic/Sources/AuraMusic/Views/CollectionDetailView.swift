@@ -25,6 +25,10 @@ struct CollectionDetailView<HeaderArt: View>: View {
     let isEditable: Bool
     let emptyTitle: String
     let emptyMessage: String
+    let backdropCoverURL: String?
+    let backdropTrack: Track?
+    let presetBackdrop: CoverBackdropColor?
+    let fullBleedArt: (() -> AnyView)?
     let onPlay: () -> Void
     let onShuffle: () -> Void
     let onRename: ((String) -> Void)?
@@ -35,6 +39,8 @@ struct CollectionDetailView<HeaderArt: View>: View {
     @AuraState private var renameText = ""
     @AuraState private var isDeletePresented = false
     @AuraState private var isMissedExpanded = false
+    @AuraState private var scrollOffset: CGFloat = 0
+    @AuraState private var extractedBackdrop: CoverBackdropColor? = nil
 
     init(
         eyebrow: String,
@@ -47,6 +53,10 @@ struct CollectionDetailView<HeaderArt: View>: View {
         isEditable: Bool = false,
         emptyTitle: String = "这里还没有歌曲",
         emptyMessage: String = "在搜索结果中右键歌曲，选择「添加到歌单」即可添加。",
+        backdropCoverURL: String? = nil,
+        backdropTrack: Track? = nil,
+        presetBackdrop: CoverBackdropColor? = nil,
+        fullBleedArt: (() -> AnyView)? = nil,
         onPlay: @escaping () -> Void,
         onShuffle: @escaping () -> Void,
         onRename: ((String) -> Void)? = nil,
@@ -63,6 +73,10 @@ struct CollectionDetailView<HeaderArt: View>: View {
         self.isEditable = isEditable
         self.emptyTitle = emptyTitle
         self.emptyMessage = emptyMessage
+        self.backdropCoverURL = backdropCoverURL
+        self.backdropTrack = backdropTrack
+        self.presetBackdrop = presetBackdrop
+        self.fullBleedArt = fullBleedArt
         self.onPlay = onPlay
         self.onShuffle = onShuffle
         self.onRename = onRename
@@ -74,12 +88,46 @@ struct CollectionDetailView<HeaderArt: View>: View {
         tracks.reduce(0) { $0 + max(0, $1.durationMs) }
     }
 
+    private var normalizedBackdropURL: String {
+        let u = (backdropCoverURL ?? backdropTrack?.normalizedCoverUrl ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if u.hasPrefix("//") { return "https:" + u }
+        if u.hasPrefix("http://") { return "https://" + u.dropFirst(7) }
+        return u
+    }
+
+    private var backdropTaskID: String {
+        if let presetBackdrop {
+            return "preset|\(presetBackdrop.red),\(presetBackdrop.green),\(presetBackdrop.blue)"
+        }
+        let norm = normalizedBackdropURL
+        if !norm.isEmpty { return "url|\(norm)" }
+        if let backdropTrack { return "track|\(backdropTrack.key)" }
+        return "seed|\(title)"
+    }
+
+    private var resolvedBackdrop: CoverBackdropColor {
+        if let presetBackdrop { return presetBackdrop }
+        if let extractedBackdrop { return extractedBackdrop }
+        let norm = normalizedBackdropURL
+        if !norm.isEmpty, let cached = ArtworkStore.shared.cachedDominantColor(forURL: norm) {
+            return cached
+        }
+        if let backdropTrack, let cached = ArtworkStore.shared.cachedDominantColor(for: backdropTrack) {
+            return cached
+        }
+        return CoverBackdropColor.fallback(seed: title)
+    }
+
     var body: some View {
+        let backdrop = resolvedBackdrop
+        let palette = CoverPagePalette(backdrop: backdrop)
+        let heroHeight: CGFloat = isCompact ? 460 : 380
+
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 20) {
                 DetailBackHeaderBar()
-                heroHeader
-                actionBar
+                heroHeader(palette: palette)
+                actionBar(palette: palette)
                 if !importMissed.isEmpty {
                     DisclosureGroup(isExpanded: $isMissedExpanded) {
                         if isMissedExpanded {
@@ -87,7 +135,7 @@ struct CollectionDetailView<HeaderArt: View>: View {
                                 ForEach(Array(importMissed.enumerated()), id: \.offset) { _, item in
                                     Text(item)
                                         .font(.aura(12))
-                                        .foregroundStyle(Color.auraSecondary)
+                                        .foregroundStyle(palette.secondaryText)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                 }
                             }
@@ -96,10 +144,10 @@ struct CollectionDetailView<HeaderArt: View>: View {
                     } label: {
                         Text("未匹配 / 未导入明细（\(importMissed.count) 项）")
                             .font(.aura(12.5, .medium))
-                            .foregroundStyle(Color.auraSecondary)
+                            .foregroundStyle(palette.secondaryText)
                     }
                     .padding(12)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.04)))
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(palette.controlFill))
                 }
                 if tracks.isEmpty {
                     EmptyStateView(icon: "music.note.list", title: emptyTitle, message: emptyMessage)
@@ -107,13 +155,89 @@ struct CollectionDetailView<HeaderArt: View>: View {
                     trackList
                     Text("\(tracks.count) 首歌曲 · \(Fmt.totalDuration(totalDurationMs))")
                         .font(.aura(12))
-                        .foregroundStyle(Color.auraTertiary)
+                        .foregroundStyle(palette.secondaryText)
                         .padding(.top, 10)
                 }
             }
             .padding(.horizontal, isCompact ? 18 : 34)
-            .padding(.top, isCompact ? 14 : 42)
-            .padding(.bottom, isCompact ? 172 : 130)
+#if os(iOS)
+            .padding(.top, isCompact ? 0 : 12)
+            .padding(.bottom, 28)
+#else
+            .padding(.top, 36)
+            .padding(.bottom, 130)
+#endif
+        }
+        .onScrollGeometryChange(for: CGFloat.self) { geo in
+            -(geo.contentOffset.y + geo.contentInsets.top)
+        } action: { _, y in
+            scrollOffset = y
+        }
+        .background(alignment: .top) {
+            ImmersiveFullBleedBackdrop(
+                scrollOffset: scrollOffset,
+                heroHeight: heroHeight,
+                pageBackground: palette.background,
+                softBlur: !isCompact,
+                fadeStart: isCompact ? 0.48 : 0.25
+            ) {
+                if let fullBleedArt {
+                    fullBleedArt()
+                } else {
+                    SoftenedCoverHeroImage(
+                        url: normalizedBackdropURL,
+                        seed: title,
+                        heroHeight: heroHeight,
+                        isWide: !isCompact
+                    )
+                }
+            }
+#if os(iOS)
+            .ignoresSafeArea(edges: isCompact ? .top : [])
+#endif
+        }
+        .background {
+            palette.background.ignoresSafeArea()
+        }
+        .environment(\.coverPagePalette, palette)
+        .environment(\.colorScheme, palette.colorScheme)
+#if os(iOS)
+        .ignoresSafeArea(edges: isCompact ? .top : [])
+        .scrollEdgeEffectHidden(true, for: .top)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbarColorScheme(palette.colorScheme, for: .navigationBar)
+        .toolbarColorScheme(palette.colorScheme, for: .tabBar)
+#endif
+        .task(id: backdropTaskID) {
+            guard presetBackdrop == nil else {
+                extractedBackdrop = nil
+                return
+            }
+            let norm = normalizedBackdropURL
+            if !norm.isEmpty {
+                if let cached = ArtworkStore.shared.cachedDominantColor(forURL: norm) {
+                    extractedBackdrop = cached
+                    return
+                }
+                if let color = await ArtworkStore.shared.dominantColor(forURL: norm), !Task.isCancelled {
+                    withAnimation(.easeOut(duration: 0.28)) {
+                        extractedBackdrop = color
+                    }
+                }
+                return
+            }
+            if let backdropTrack {
+                if let cached = ArtworkStore.shared.cachedDominantColor(for: backdropTrack) {
+                    extractedBackdrop = cached
+                    return
+                }
+                if let color = await ArtworkStore.shared.dominantColor(for: backdropTrack), !Task.isCancelled {
+                    withAnimation(.easeOut(duration: 0.28)) {
+                        extractedBackdrop = color
+                    }
+                }
+            }
         }
         .alert("重命名歌单", isPresented: $isRenamePresented) {
             TextField("歌单名称", text: $renameText)
@@ -134,35 +258,32 @@ struct CollectionDetailView<HeaderArt: View>: View {
     }
 
     @ViewBuilder
-    private var heroHeader: some View {
+    private func heroHeader(palette: CoverPagePalette) -> some View {
         if isCompact {
-            VStack(alignment: .center, spacing: 14) {
-                headerArt()
-                VStack(alignment: .center, spacing: 6) {
-                    Text(eyebrow.uppercased())
-                        .font(.system(size: 11, weight: .bold))
-                        .tracking(1.4)
-                        .foregroundStyle(Color.auraSecondary)
-                    Text(title)
-                        .font(.system(size: 26, weight: .heavy))
-                        .foregroundStyle(Color.auraText)
+            VStack(alignment: .center, spacing: 6) {
+                Color.clear.frame(height: 270)
+                Text(eyebrow.uppercased())
+                    .font(.system(size: 11, weight: .bold))
+                    .tracking(1.4)
+                    .foregroundStyle(palette.secondaryText)
+                Text(title)
+                    .font(.system(size: 28, weight: .heavy))
+                    .foregroundStyle(palette.primaryText)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.7)
+                if let note, !note.isEmpty {
+                    Text(note)
+                        .font(.aura(12.5))
+                        .foregroundStyle(palette.secondaryText)
                         .multilineTextAlignment(.center)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.7)
-                    if let note, !note.isEmpty {
-                        Text(note)
-                            .font(.aura(12.5))
-                            .foregroundStyle(Color.auraSecondary)
-                            .multilineTextAlignment(.center)
-                            .lineSpacing(2)
-                    }
-                    Text(meta)
-                        .font(.aura(12.5, .medium))
-                        .foregroundStyle(Color.auraSecondary)
+                        .lineSpacing(2)
                 }
+                Text(meta)
+                    .font(.aura(12.5, .medium))
+                    .foregroundStyle(palette.secondaryText)
             }
             .frame(maxWidth: .infinity)
-            .padding(.top, 4)
         } else {
             HStack(alignment: .bottom, spacing: 26) {
                 headerArt()
@@ -170,22 +291,22 @@ struct CollectionDetailView<HeaderArt: View>: View {
                     Text(eyebrow.uppercased())
                         .font(.system(size: 11, weight: .bold))
                         .tracking(1.4)
-                        .foregroundStyle(Color.auraSecondary)
+                        .foregroundStyle(palette.secondaryText)
                     Text(title)
                         .font(.system(size: 34, weight: .heavy))
-                        .foregroundStyle(Color.auraText)
+                        .foregroundStyle(palette.primaryText)
                         .lineLimit(2)
                         .minimumScaleFactor(0.6)
                         .fixedSize(horizontal: false, vertical: true)
                     if let note, !note.isEmpty {
                         Text(note)
                             .font(.aura(13))
-                            .foregroundStyle(Color.auraSecondary)
+                            .foregroundStyle(palette.secondaryText)
                             .lineSpacing(2)
                     }
                     Text(meta)
                         .font(.aura(13, .medium))
-                        .foregroundStyle(Color.auraSecondary)
+                        .foregroundStyle(palette.secondaryText)
                 }
                 .padding(.bottom, 6)
                 Spacer(minLength: 0)
@@ -194,10 +315,11 @@ struct CollectionDetailView<HeaderArt: View>: View {
         }
     }
 
-    private var actionBar: some View {
+    private func actionBar(palette: CoverPagePalette) -> some View {
         HStack(spacing: 12) {
             Button(action: onPlay) {
                 Label(settings.t("播放", "Play"), systemImage: "play.fill")
+                    .frame(maxWidth: isCompact ? .infinity : nil)
             }
             .buttonStyle(AccentPillButtonStyle(prominent: true))
             .disabled(tracks.isEmpty)
@@ -205,12 +327,15 @@ struct CollectionDetailView<HeaderArt: View>: View {
 
             Button(action: onShuffle) {
                 Label(settings.t("随机播放", "Shuffle"), systemImage: "shuffle")
+                    .frame(maxWidth: isCompact ? .infinity : nil)
             }
             .buttonStyle(AccentPillButtonStyle(prominent: false))
             .disabled(tracks.isEmpty)
             .opacity(tracks.isEmpty ? 0.45 : 1)
 
-            Spacer(minLength: 0)
+            if !isCompact {
+                Spacer(minLength: 0)
+            }
 
             if isEditable, onRename != nil {
                 Button {

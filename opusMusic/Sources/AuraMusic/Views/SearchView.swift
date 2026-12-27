@@ -18,6 +18,44 @@ struct SearchView: View {
     private let suggestions = ["周杰伦 晴天", "林俊杰 江南", "陈奕迅 十年", "邓紫棋 光年之外", "五月天 倔强", "孙燕姿 遇见", "王菲 红豆"]
 
     var body: some View {
+#if os(iOS)
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 17) {
+                if let notice = model.searchNotice, !model.searchResults.isEmpty {
+                    noticeBanner(notice)
+                }
+                if model.isSearching {
+                    searchingState
+                } else if let error = model.searchError {
+                    errorState(error)
+                } else if model.searchResults.isEmpty {
+                    discoveryState
+                } else {
+                    resultsList
+                }
+            }
+            .padding(.horizontal, isCompact ? 18 : 34)
+            .padding(.vertical, 8)
+            .padding(.bottom, 28)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(AmbientBackground(accent: .auraBlue))
+        .navigationTitle(settings.t("搜索", "Search"))
+        .navigationBarTitleDisplayMode(.large)
+        .searchable(
+            text: Binding(get: { model.searchQuery }, set: { model.searchQuery = $0 }),
+            placement: .automatic,
+            prompt: settings.t("搜索歌曲、歌手、专辑…", "Search songs, artists, albums…")
+        )
+        .onSubmit(of: .search) { model.submitSearch() }
+        .onChange(of: model.searchQuery) { _, val in
+            if val.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && (!model.searchResults.isEmpty || model.searchError != nil)
+            {
+                model.clearSearch()
+            }
+        }
+#else
         VStack(alignment: .leading, spacing: 0) {
             header
             ScrollView(showsIndicators: false) {
@@ -39,7 +77,9 @@ struct SearchView: View {
                 .padding(.vertical, 6)
                 .padding(.bottom, isCompact ? 172 : 130)
             }
+            .scrollDismissesKeyboard(.interactively)
         }
+#endif
     }
 
     private var header: some View {
@@ -73,6 +113,7 @@ struct SearchView: View {
             .textFieldStyle(.plain)
             .font(.aura(15))
             .foregroundStyle(Color.auraText)
+            .submitLabel(.search)
             .onSubmit { model.submitSearch() }
             if !model.searchQuery.isEmpty {
                 Button {
@@ -152,6 +193,13 @@ struct SearchView: View {
             Text(settings.t("热门搜索", "Trending Searches"))
                 .font(.aura(13, .semibold))
                 .foregroundStyle(Color.auraSecondary)
+#if os(iOS)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 10)], alignment: .leading, spacing: 10) {
+                ForEach(suggestions, id: \.self) { text in
+                    SuggestionChip(text: text) { model.useSuggestion(text) }
+                }
+            }
+#else
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
                     ForEach(Array(suggestions.prefix(4)), id: \.self) { text in
@@ -164,6 +212,7 @@ struct SearchView: View {
                     }
                 }
             }
+#endif
         }
         .padding(.top, 8)
     }

@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "GitHub Release tag to attach the Universal iOS/iPadOS IPA to (e.g. v0.6.0)"
+        description: "GitHub Release tag to attach the Universal iOS/iPadOS IPA to (e.g. v0.7.0)"
         required: true
-        default: "v0.6.0"
+        default: "v0.7.0"
         type: string
 
 permissions:

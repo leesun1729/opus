@@ -25,9 +25,12 @@ struct NowPlayingView: View {
     @AuraState private var backdropImage: PlatformImage? = nil
     @AuraState private var backdropLoadedKey: String = ""
     @AuraState private var isImmersiveIdle = false
+    @AuraState private var manualImmersiveActive = false
     @AuraState private var idleHideTask: Task<Void, Never>? = nil
     @AuraState private var activityMonitor: Any? = nil
     @AuraState private var dragDismissOffset: CGFloat = 0
+    @AuraState private var isSwipeClosing = false
+    @AuraState private var compactVinylMode = false
 
     private var track: Track? { model.currentTrack }
 
@@ -41,12 +44,22 @@ struct NowPlayingView: View {
             && !model.isImportPresented
             && !model.isAccountSheetPresented
 #else
-        false
+        settings.immersiveFullScreenEnabled
+            && model.isNowPlayingPresented
+            && !showsOutputPopover
+            && !model.isQueuePresented
+            && !model.isImportPresented
+            && !model.isAccountSheetPresented
+            && model.engine.isPlaying
 #endif
     }
 
     private var chromeHidden: Bool {
+#if os(iOS)
+        isImmersiveIdle && (canAutoHideChrome || manualImmersiveActive)
+#else
         canAutoHideChrome && isImmersiveIdle
+#endif
     }
 
     private var artworkKey: String {
@@ -70,6 +83,8 @@ struct NowPlayingView: View {
                 ArtworkBackdrop(image: shownBackdrop, isPlaying: playingNow)
                     .id(artworkKey)
                     .transition(.opacity)
+                    .opacity(max(0.15, 1 - Double(dragDismissOffset) / 420.0))
+                    .allowsHitTesting(false)
 
                 if !model.showsLyrics && !model.isQueuePresented && settings.beatRipplesEnabled {
                     BeatRippleBackground(track: track, centeredImmersive: chromeHidden)
@@ -98,14 +113,35 @@ struct NowPlayingView: View {
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
+#if os(iOS)
+            .contentShape(Rectangle())
+            .onTapGesture { handleBackgroundTap() }
+            .simultaneousGesture(swipeDismissGesture)
+            .overlay {
+                if chromeHidden {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture { noteImmersiveActivity() }
+                }
+            }
+#endif
         }
         .environment(\.colorScheme, .dark)
         .offset(y: max(0, dragDismissOffset))
         .animation(.easeInOut(duration: 0.45), value: artworkKey)
         .animation(.easeInOut(duration: 0.42), value: chromeHidden)
-        .onAppear { syncImmersiveMonitoring() }
+        .onAppear {
+            syncImmersiveMonitoring()
+        }
         .onDisappear { stopImmersiveMonitoring() }
         .onChange(of: canAutoHideChrome) { _, _ in syncImmersiveMonitoring() }
+        .onChange(of: model.engine.isPlaying) { _, _ in syncImmersiveMonitoring() }
+        .onChange(of: model.isNowPlayingPresented) { _, presented in
+            if presented {
+                isSwipeClosing = false
+                dragDismissOffset = 0
+            }
+        }
         .task(id: artworkKey) {
             guard let track else {
                 backdropImage = nil
@@ -129,10 +165,28 @@ struct NowPlayingView: View {
     }
 
     private func close() {
-        withAnimation(.spring(response: 0.46, dampingFraction: 0.86)) {
-            dragDismissOffset = 0
+        guard !isSwipeClosing else { return }
+        isSwipeClosing = true
+        idleHideTask?.cancel()
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) { dragDismissOffset = 0 }
+        withAnimation(.spring(response: 0.36, dampingFraction: 0.9)) {
             model.isNowPlayingPresented = false
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+            isSwipeClosing = false
+        }
+    }
+
+    private func handleBackgroundTap() {
+#if os(iOS)
+        if chromeHidden {
+            noteImmersiveActivity()
+        } else {
+            toggleManualImmersive()
+        }
+#endif
     }
 
     private func toggleFullScreen() {
@@ -143,17 +197,47 @@ struct NowPlayingView: View {
 #endif
     }
 
-    // MARK: - Fullscreen immersive auto-hide
+    // MARK: - Fullscreen immersive auto-hide & touch toggle
+
+    private func toggleManualImmersive() {
+#if os(iOS)
+        idleHideTask?.cancel()
+        withAnimation(.easeInOut(duration: 0.35)) {
+            if chromeHidden {
+                isImmersiveIdle = false
+                manualImmersiveActive = false
+            } else {
+                isImmersiveIdle = true
+                manualImmersiveActive = true
+            }
+        }
+        if !chromeHidden, canAutoHideChrome {
+            scheduleImmersiveHide()
+        }
+#endif
+    }
+
+    private func noteImmersiveActivity() {
+        if isImmersiveIdle || chromeHidden {
+            withAnimation(.easeOut(duration: 0.25)) {
+                isImmersiveIdle = false
+                manualImmersiveActive = false
+            }
+        }
+        if canAutoHideChrome {
+            scheduleImmersiveHide()
+        }
+    }
 
     private func syncImmersiveMonitoring() {
-#if os(macOS)
         guard canAutoHideChrome else {
-            stopImmersiveMonitoring()
+            if !manualImmersiveActive { stopImmersiveMonitoring() }
             return
         }
+#if os(macOS)
         installActivityMonitorIfNeeded()
-        scheduleImmersiveHide()
 #endif
+        scheduleImmersiveHide()
     }
 
     private func installActivityMonitorIfNeeded() {
@@ -179,36 +263,43 @@ struct NowPlayingView: View {
     }
 
     private func scheduleImmersiveHide() {
-#if os(macOS)
         idleHideTask?.cancel()
         guard canAutoHideChrome else { return }
-        idleHideTask = Task {
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
+#if os(iOS)
+        let delayNs: UInt64 = 3_500_000_000
+#else
+        let delayNs: UInt64 = 3_000_000_000
+#endif
+        idleHideTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: delayNs)
             guard !Task.isCancelled, canAutoHideChrome else { return }
-            withAnimation(.easeInOut(duration: 0.55)) {
+            withAnimation(.easeInOut(duration: 0.5)) {
                 isImmersiveIdle = true
+                manualImmersiveActive = false
             }
+#if os(macOS)
             if NSApp.isActive {
                 NSCursor.setHiddenUntilMouseMoves(true)
             }
-        }
 #endif
+        }
     }
 
     private func stopImmersiveMonitoring() {
-#if os(macOS)
         idleHideTask?.cancel()
         idleHideTask = nil
+#if os(macOS)
         if let activityMonitor {
             NSEvent.removeMonitor(activityMonitor)
             self.activityMonitor = nil
         }
-        if isImmersiveIdle {
+#endif
+        if isImmersiveIdle || manualImmersiveActive {
             withAnimation(.easeOut(duration: 0.22)) {
                 isImmersiveIdle = false
+                manualImmersiveActive = false
             }
         }
-#endif
     }
 
     // MARK: - macOS 26 / iPadOS 26 Apple Music Corner Liquid Glass Capsules
@@ -373,33 +464,51 @@ struct NowPlayingView: View {
 
     // MARK: - iOS Compact Top Grabber
 
+    private var swipeDismissGesture: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { value in handleSwipeChanged(value.translation) }
+            .onEnded { value in handleSwipeEnded(value.translation, predictedHeight: value.predictedEndTranslation.height) }
+    }
+
+    private func handleSwipeChanged(_ t: CGSize) {
+        guard !isSwipeClosing, t.height > 6, t.height > abs(t.width) * 1.2 else { return }
+        dragDismissOffset = t.height
+    }
+
+    private func handleSwipeEnded(_ t: CGSize, predictedHeight: CGFloat) {
+        guard !isSwipeClosing else { return }
+        let isDownward = t.height > 8 && t.height > abs(t.width) * 1.1
+        if isDownward && (t.height > 110 || predictedHeight > 240) {
+            closeFromSwipe()
+        } else if dragDismissOffset > 0 {
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                dragDismissOffset = 0
+            }
+        }
+    }
+
+    private func closeFromSwipe() {
+#if os(iOS)
+        isSwipeClosing = true
+        idleHideTask?.cancel()
+        model.isNowPlayingPresented = false
+        dragDismissOffset = 0
+        isSwipeClosing = false
+#else
+        close()
+#endif
+    }
+
     private var compactTopGrabber: some View {
         VStack(spacing: 4) {
             Capsule(style: .continuous)
-                .fill(Color.white.opacity(0.36))
+                .fill(Color.white.opacity(0.42))
                 .frame(width: 40, height: 5)
-                .padding(.top, 8)
-                .padding(.bottom, 6)
+                .padding(.vertical, 11)
         }
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 10)
-                .onChanged { value in
-                    if value.translation.height > 0 {
-                        dragDismissOffset = value.translation.height
-                    }
-                }
-                .onEnded { value in
-                    if value.translation.height > 105 || value.predictedEndTranslation.height > 175 {
-                        close()
-                    } else {
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
-                            dragDismissOffset = 0
-                        }
-                    }
-                }
-        )
+        .opacity(chromeHidden ? 0 : 1)
     }
 
     // MARK: - Responsive Layouts
@@ -533,22 +642,34 @@ struct NowPlayingView: View {
             VStack(spacing: 0) {
                 compactHeaderRow(track, width: controlsWidth)
                     .padding(.top, 4)
+                    .opacity(chromeHidden ? 0 : 1)
+                    .allowsHitTesting(!chromeHidden)
                 NowPlayingInlineQueueView()
                     .frame(maxWidth: controlsWidth + 16, maxHeight: .infinity)
                     .padding(.vertical, 10)
-                transportRow(track, compact: size.width < 420)
-                    .padding(.top, 4)
-                compactBottomActions(track)
-                    .padding(.top, 10)
+                Group {
+                    compactTransportRow(track)
+                        .padding(.top, 4)
+                    compactVolumeRow
+                        .frame(width: controlsWidth)
+                        .padding(.top, 10)
+                    compactBottomActions(track)
+                        .padding(.top, 10)
+                }
+                .opacity(chromeHidden ? 0 : 1)
+                .allowsHitTesting(!chromeHidden)
             }
             .padding(.horizontal, sidePad)
-            .padding(.bottom, 16)
+            .padding(.bottom, 18)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if model.showsLyrics {
             let lyricsFontSize: CGFloat = size.width < 430 ? 25 : 30
             VStack(spacing: 0) {
-                compactHeaderRow(track, width: controlsWidth)
-                    .padding(.top, 4)
+                if !chromeHidden {
+                    compactHeaderRow(track, width: controlsWidth)
+                        .padding(.top, 4)
+                        .transition(.opacity)
+                }
 
                 LyricsPanel(track: track, fontSize: lyricsFontSize, forceDarkStyle: true)
                     .mask(
@@ -566,56 +687,114 @@ struct NowPlayingView: View {
                     .frame(maxWidth: controlsWidth + 16, maxHeight: .infinity)
                     .padding(.vertical, 6)
 
-                NowPlayingProgressBlock(track: track)
-                    .frame(width: controlsWidth)
-                transportRow(track, compact: size.width < 420)
-                    .padding(.top, 10)
-                compactBottomActions(track)
-                    .padding(.top, 10)
-            }
-            .padding(.horizontal, sidePad)
-            .padding(.bottom, 16)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            let maxHeroWidth = max(240, size.width - sidePad * 2)
-            let sleeveSize = max(144, min(maxHeroWidth / 1.80, contentHeight - 280, 290))
-            let discSize = sleeveSize * 0.94
-            let heroWidth = sleeveSize + discSize * 0.85
-
-            VStack(spacing: 0) {
-                Spacer(minLength: 6)
-                VinylSleeveHero(
-                    track: track,
-                    backdropImage: backdrop,
-                    sleeveSize: sleeveSize,
-                    discSize: discSize,
-                    isPlaying: model.isPlaying(track),
-                    isResolving: model.isResolving,
-                    artworkNamespace: artworkNamespace
-                )
-                .frame(width: heroWidth, height: sleeveSize)
-                Spacer(minLength: 18)
-                titleRow(track)
-                    .frame(width: controlsWidth)
-                NowPlayingProgressBlock(track: track)
-                    .frame(width: controlsWidth)
-                    .padding(.top, 16)
-                transportRow(track, compact: size.width < 420)
-                    .padding(.top, 16)
-                compactBottomActions(track)
-                    .padding(.top, 16)
+                if !chromeHidden {
+                    Group {
+                        NowPlayingProgressBlock(track: track)
+                            .frame(width: controlsWidth)
+                        compactTransportRow(track)
+                            .padding(.top, 10)
+                        compactVolumeRow
+                            .frame(width: controlsWidth)
+                            .padding(.top, 10)
+                        compactBottomActions(track)
+                            .padding(.top, 10)
+                    }
+                    .transition(.opacity)
+                }
             }
             .padding(.horizontal, sidePad)
             .padding(.bottom, 18)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            let maxHeroWidth = max(240, size.width - sidePad * 2)
+            let coverSize = min(controlsWidth, max(240, contentHeight * 0.48))
+            let sleeveSize = max(144, min(maxHeroWidth / 1.80, contentHeight - 300, 286))
+            let discSize = sleeveSize * 0.94
+            let heroWidth = sleeveSize + discSize * 0.85
+
+            VStack(spacing: 0) {
+                Spacer(minLength: 8)
+                Group {
+                    if compactVinylMode {
+                        VinylSleeveHero(
+                            track: track,
+                            backdropImage: backdrop,
+                            sleeveSize: sleeveSize,
+                            discSize: discSize,
+                            isPlaying: model.isPlaying(track),
+                            isResolving: model.isResolving,
+                            artworkNamespace: artworkNamespace
+                        )
+                        .frame(width: heroWidth, height: sleeveSize)
+                    } else {
+                        compactArtworkHero(track, size: coverSize)
+                    }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { handleBackgroundTap() }
+                .scaleEffect(chromeHidden ? 1.05 : 1.0)
+                .offset(y: chromeHidden ? 28 : 0)
+
+                Spacer(minLength: 18)
+
+                Group {
+                    titleRow(track, bareActions: true)
+                        .frame(width: controlsWidth)
+                    NowPlayingProgressBlock(track: track)
+                        .frame(width: controlsWidth)
+                        .padding(.top, 16)
+                    compactTransportRow(track)
+                        .padding(.top, 18)
+                    compactVolumeRow
+                        .frame(width: controlsWidth)
+                        .padding(.top, 14)
+                    compactBottomActions(track)
+                        .padding(.top, 14)
+                }
+                .opacity(chromeHidden ? 0 : 1)
+                .allowsHitTesting(!chromeHidden)
+            }
+            .padding(.horizontal, sidePad)
+            .padding(.bottom, 20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    private func compactArtworkHero(_ track: Track, size: CGFloat) -> some View {
+        let radius: CGFloat = 14
+        let playing = model.isPlaying(track)
+        return ArtworkView(track: track, size: size, cornerRadius: radius, shadow: false)
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.6)
+                    .allowsHitTesting(false)
+            )
+            .shadow(
+                color: Color.black.opacity(playing ? 0.44 : 0.24),
+                radius: playing ? 30 : 14,
+                x: 0,
+                y: playing ? 16 : 8
+            )
+            .scaleEffect(playing ? 1.0 : 0.86)
+            .animation(.spring(response: 0.48, dampingFraction: 0.78), value: playing)
+            .overlay(alignment: .center) {
+                if model.isResolving {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .fill(Color.black.opacity(0.38))
+                        ProgressView()
+                            .controlSize(.regular)
+                            .tint(Color.white)
+                    }
+                }
+            }
+            .frame(width: size, height: size)
     }
 
     private func compactHeaderRow(_ track: Track, width: CGFloat) -> some View {
         HStack(spacing: 12) {
-            ArtworkView(track: track, size: 54, cornerRadius: 10, shadow: true)
-                .matchedGeometryEffect(id: "nowPlayingArtwork", in: artworkNamespace)
-            titleRow(track, compactHeader: true)
+            ArtworkView(track: track, size: 52, cornerRadius: 9, shadow: true)
+            titleRow(track, compactHeader: true, bareActions: true)
         }
         .frame(width: width)
     }
@@ -661,7 +840,7 @@ struct NowPlayingView: View {
 
     // MARK: - Title Row
 
-    private func titleRow(_ track: Track, compactHeader: Bool = false) -> some View {
+    private func titleRow(_ track: Track, compactHeader: Bool = false, bareActions: Bool = false) -> some View {
         let favorite = model.isFavorite(track)
         let primaryArtist = track.artist
             .components(separatedBy: CharacterSet(charactersIn: "/、,&"))
@@ -693,13 +872,14 @@ struct NowPlayingView: View {
 
             Spacer(minLength: 8)
 
-            HStack(spacing: 10) {
+            HStack(spacing: bareActions ? 6 : 10) {
                 FavoriteStarButton(
                     isFavorite: favorite,
-                    style: .darkCircle,
+                    style: bareActions ? .bareDark : .darkCircle,
                     size: 32,
                     helpText: favorite ? settings.t("取消喜爱", "Unfavorite") : settings.t("喜爱歌曲", "Favorite")
                 ) {
+                    noteImmersiveActivity()
                     model.toggleFavorite(track)
                 }
                 .keyboardShortcut("l", modifiers: .command)
@@ -713,6 +893,18 @@ struct NowPlayingView: View {
                             systemImage: favorite ? "star.slash" : "star"
                         )
                     }
+                    if bareActions && !model.showsLyrics {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.24)) {
+                                compactVinylMode.toggle()
+                            }
+                        } label: {
+                            Label(
+                                compactVinylMode ? settings.t("切换专辑封面视图", "Album Cover View") : settings.t("切换黑胶唱片视图", "Vinyl Record View"),
+                                systemImage: compactVinylMode ? "square.fill" : "opticaldisc"
+                            )
+                        }
+                    }
                     Button {
                         withAnimation(.easeInOut(duration: 0.22)) {
                             model.isQueuePresented = false
@@ -720,7 +912,7 @@ struct NowPlayingView: View {
                         }
                     } label: {
                         Label(
-                            model.showsLyrics ? settings.t("切换黑胶唱片视图", "Switch to Vinyl View") : settings.t("显示动态歌词", "Show Lyrics"),
+                            model.showsLyrics ? settings.t("切换封面视图", "Switch to Cover View") : settings.t("显示动态歌词", "Show Lyrics"),
                             systemImage: "quote.bubble"
                         )
                     }
@@ -755,7 +947,7 @@ struct NowPlayingView: View {
                         Label(settings.t("待播清单", "Playing Next"), systemImage: "list.bullet")
                     }
                 } label: {
-                    MoreGlyphLabel()
+                    MoreGlyphLabel(bare: bareActions)
                 }
                 .platformPlainMenuStyle()
                 .help(settings.t("更多操作", "More"))
@@ -837,17 +1029,80 @@ struct NowPlayingView: View {
         .frame(height: 60)
     }
 
+    // MARK: - iOS Compact 3-Button Transport & Volume Row
+
+    private func compactTransportRow(_ track: Track) -> some View {
+        HStack(spacing: 42) {
+            NowPlayingGlyphButton(
+                symbol: "backward.fill",
+                size: 52,
+                symbolSize: 28,
+                help: settings.t("上一首", "Previous")
+            ) {
+                noteImmersiveActivity()
+                model.previous()
+            }
+
+            Group {
+                if model.pendingTrackKey == track.key && !model.engine.isPlaying {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(Color.white)
+                        .frame(width: 64, height: 60)
+                } else {
+                    NowPlayingGlyphButton(
+                        symbol: model.isPlaying(track) ? "pause.fill" : "play.fill",
+                        size: 64,
+                        symbolSize: 40,
+                        weight: .bold,
+                        help: model.engine.isPlaying ? settings.t("暂停", "Pause") : settings.t("播放", "Play")
+                    ) {
+                        noteImmersiveActivity()
+                        model.togglePlayPause()
+                    }
+                }
+            }
+            .frame(width: 64, height: 60)
+
+            NowPlayingGlyphButton(
+                symbol: "forward.fill",
+                size: 52,
+                symbolSize: 28,
+                help: settings.t("下一首", "Next")
+            ) {
+                noteImmersiveActivity()
+                model.next()
+            }
+        }
+        .frame(height: 60)
+    }
+
+    private var compactVolumeRow: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "speaker.fill")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.62))
+            AppleMusicCapsuleVolumeSlider()
+            Image(systemName: "speaker.wave.3.fill")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.62))
+        }
+        .frame(height: 24)
+    }
+
     // MARK: - iOS Compact Bottom Mode Trio
 
     private func compactBottomActions(_ track: Track) -> some View {
         let lyricsHighlighted = model.showsLyrics && !model.isQueuePresented
         let queueHighlighted = model.isQueuePresented
+        let hasActivePlayMode = model.queue.shuffle || model.queue.repeatMode != "off"
         return HStack(spacing: 42) {
             AppleMusicModeToggleButton(
                 symbol: lyricsHighlighted ? "quote.bubble.fill" : "quote.bubble",
                 active: lyricsHighlighted,
-                help: lyricsHighlighted ? settings.t("切换黑胶视图", "Vinyl View") : settings.t("显示歌词", "Lyrics")
+                help: lyricsHighlighted ? settings.t("切换封面视图", "Cover View") : settings.t("显示歌词", "Lyrics")
             ) {
+                noteImmersiveActivity()
                 withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
                     if model.isQueuePresented {
                         model.isQueuePresented = false
@@ -877,13 +1132,22 @@ struct NowPlayingView: View {
             }
 #endif
 
-            AppleMusicModeToggleButton(
-                symbol: "list.bullet",
-                active: queueHighlighted,
-                help: settings.t("待播清单", "Playing Next")
-            ) {
-                withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
-                    model.isQueuePresented.toggle()
+            ZStack(alignment: .bottom) {
+                AppleMusicModeToggleButton(
+                    symbol: "list.bullet",
+                    active: queueHighlighted,
+                    help: settings.t("待播清单", "Playing Next")
+                ) {
+                    noteImmersiveActivity()
+                    withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+                        model.isQueuePresented.toggle()
+                    }
+                }
+                if hasActivePlayMode && !queueHighlighted {
+                    Circle()
+                        .fill(Color.white.opacity(0.86))
+                        .frame(width: 4, height: 4)
+                        .offset(y: 4)
                 }
             }
         }
@@ -1874,14 +2138,18 @@ private struct OptionalShortcut: ViewModifier {
 }
 
 private struct MoreGlyphLabel: View {
+    var bare: Bool = false
     @AuraState private var hovering = false
 
     var body: some View {
         Image(systemName: "ellipsis")
-            .font(.system(size: 14, weight: .bold))
-            .foregroundStyle(Color.white.opacity(hovering ? 1.0 : 0.90))
+            .font(.system(size: bare ? 17 : 14, weight: .bold))
+            .foregroundStyle(Color.white.opacity(hovering ? 1.0 : (bare ? 0.86 : 0.90)))
             .frame(width: 32, height: 32)
-            .background(Circle().fill(Color.white.opacity(hovering ? 0.24 : 0.16)))
+            .background(
+                Circle()
+                    .fill(bare ? Color.clear : Color.white.opacity(hovering ? 0.24 : 0.16))
+            )
             .contentShape(Circle())
             .onHover { hovering = $0 }
             .animation(.easeOut(duration: 0.12), value: hovering)

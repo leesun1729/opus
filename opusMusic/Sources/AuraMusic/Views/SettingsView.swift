@@ -23,7 +23,9 @@ struct SettingsView: View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 28) {
                 DetailBackHeaderBar()
+#if os(macOS)
                 header
+#endif
                 accountsSection
                 appearanceSection
                 languageSection
@@ -34,10 +36,18 @@ struct SettingsView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, isCompact ? 18 : 34)
+#if os(iOS)
+            .padding(.top, 12)
+            .padding(.bottom, 32)
+#else
             .padding(.top, isCompact ? 14 : 42)
             .padding(.bottom, isCompact ? 172 : 140)
+#endif
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+#if os(iOS)
+        .background(AmbientBackground())
+#endif
         .alert(settings.t("恢复默认设置？", "Reset Settings?"), isPresented: $showsResetConfirmation) {
             Button(settings.t("取消", "Cancel"), role: .cancel) {}
             Button(settings.t("恢复默认", "Reset"), role: .destructive) { restoreDefaults() }
@@ -296,6 +306,19 @@ struct SettingsView: View {
                     detail: settings.t(
                         "按 F 进入全屏播放页且鼠标无操作 3 秒后，自动隐藏按钮与光标；移动鼠标即刻恢复。",
                         "Automatically hides controls and cursor after 3 seconds of idle time in fullscreen Now Playing (F)."
+                    ),
+                    isOn: boolBinding(\.immersiveFullScreenEnabled)
+                )
+                SettingsRowDivider()
+#endif
+#if os(iOS)
+                SettingsToggleRow(
+                    symbol: "viewfinder",
+                    tint: .auraPurple,
+                    title: settings.t("播放页沉浸模式", "Immersive Now Playing"),
+                    detail: settings.t(
+                        "播放音乐时静置约 4 秒自动隐藏控制按钮；轻点背景或封面可立即进入或退出沉浸，在顶部/封面区域下滑可收起播放页。",
+                        "Hides controls after ~4s of playback inactivity. Tap the background or cover to enter or exit immersive mode anytime."
                     ),
                     isOn: boolBinding(\.immersiveFullScreenEnabled)
                 )

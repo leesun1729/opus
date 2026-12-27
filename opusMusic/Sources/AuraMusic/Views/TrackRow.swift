@@ -3,6 +3,7 @@ import SwiftUI
 struct TrackRow: View {
     @Environment(AppModel.self) private var model
     @Environment(AppSettings.self) private var settings
+    @Environment(\.coverPagePalette) private var coverPalette
 #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 #endif
@@ -47,7 +48,10 @@ struct TrackRow: View {
                 HStack(spacing: 6) {
                     Text(track.title)
                         .font(.aura(14, isCurrent ? .semibold : .medium))
-                        .foregroundStyle(isCurrent ? Color.auraAccentSoft : Color.auraText)
+                        .foregroundStyle(
+                            coverPalette.map { $0.primaryText }
+                                ?? (isCurrent ? Color.auraAccentSoft : Color.auraText)
+                        )
                         .lineLimit(1)
                     if track.preview {
                         PreviewBadge()
@@ -55,7 +59,7 @@ struct TrackRow: View {
                 }
                 Text(track.artist.isEmpty ? settings.t("未知艺人", "Unknown Artist") : track.artist)
                     .font(.aura(12.5))
-                    .foregroundStyle(Color.auraSecondary)
+                    .foregroundStyle(coverPalette?.secondaryText ?? Color.auraSecondary)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -63,7 +67,7 @@ struct TrackRow: View {
             if showAlbum && !isCompact {
                 Text(track.album)
                     .font(.aura(12.5))
-                    .foregroundStyle(Color.auraSecondary)
+                    .foregroundStyle(coverPalette?.secondaryText ?? Color.auraSecondary)
                     .lineLimit(1)
                     .frame(width: 160, alignment: .leading)
             }
@@ -80,7 +84,7 @@ struct TrackRow: View {
 
             Text(Fmt.duration(durationMs))
                 .font(.aura(12.5).monospacedDigit())
-                .foregroundStyle(Color.auraSecondary)
+                .foregroundStyle(coverPalette?.secondaryText ?? Color.auraSecondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.78)
                 .frame(width: 54, alignment: .trailing)
@@ -89,12 +93,27 @@ struct TrackRow: View {
         .frame(height: 56)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isCurrent ? Color.auraAccent.opacity(0.08) : Color.primary.opacity(hovering ? 0.05 : 0))
+                .fill(rowBackgroundFill)
         )
+        .overlay(alignment: .bottom) {
+            if let palette = coverPalette {
+                Rectangle()
+                    .fill(palette.separator)
+                    .frame(height: 0.5)
+                    .padding(.leading, showArtwork ? 64 : 10)
+            }
+        }
         .contentShape(Rectangle())
         .onTapGesture { primaryAction() }
         .onHover { hovering = $0 }
         .contextMenu { contextMenuItems }
+    }
+
+    private var rowBackgroundFill: Color {
+        if let palette = coverPalette {
+            return isCurrent ? palette.highlight : (hovering ? palette.controlFill : Color.clear)
+        }
+        return isCurrent ? Color.auraAccent.opacity(0.08) : Color.primary.opacity(hovering ? 0.05 : 0)
     }
 
     private var artworkCell: some View {
@@ -122,16 +141,17 @@ struct TrackRow: View {
 
     @ViewBuilder
     private var compactStatusGlyph: some View {
+        let tint = coverPalette?.primaryText ?? Color.auraAccentSoft
         if isPending {
             ProgressView()
                 .controlSize(.mini)
-                .tint(.auraAccentSoft)
+                .tint(tint)
         } else if hovering {
             Image(systemName: isCurrent && isPlayingNow ? "pause.fill" : "play.fill")
                 .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(Color.auraText)
+                .foregroundStyle(coverPalette?.primaryText ?? Color.auraText)
         } else if isCurrent {
-            EqualizerBars(isAnimating: isPlayingNow)
+            EqualizerBars(isAnimating: isPlayingNow, color: tint)
         }
     }
 

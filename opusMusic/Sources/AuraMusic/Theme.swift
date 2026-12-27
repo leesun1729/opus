@@ -266,6 +266,7 @@ struct AccentPillButtonStyle: ButtonStyle {
     }
 
     private struct AccentPillBody: View {
+        @Environment(\.coverPagePalette) private var coverPalette
         let configuration: ButtonStyleConfiguration
         let prominent: Bool
         var onDarkSurface: Bool = false
@@ -274,11 +275,14 @@ struct AccentPillButtonStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .font(.aura(14, .semibold))
-                .foregroundStyle(prominent || onDarkSurface ? Color.white : Color.auraText)
+                .foregroundStyle(labelColor)
                 .padding(.horizontal, 20)
                 .padding(.vertical, 10)
                 .background {
-                    if prominent {
+                    if let palette = coverPalette {
+                        Capsule(style: .continuous)
+                            .fill(prominent ? palette.playButtonBackground : palette.controlFill.opacity(hovering ? 1.0 : 0.90))
+                    } else if prominent {
                         Capsule(style: .continuous)
                             .fill(LinearGradient.auraAccentGradient)
                     } else if onDarkSurface {
@@ -291,14 +295,34 @@ struct AccentPillButtonStyle: ButtonStyle {
                 }
                 .overlay(
                     Capsule(style: .continuous)
-                        .strokeBorder(prominent || onDarkSurface ? Color.white.opacity(0.24) : Color.auraStroke, lineWidth: 0.6)
+                        .strokeBorder(strokeColor, lineWidth: 0.6)
                 )
-                .shadow(color: prominent ? Color.auraAccent.opacity(0.35) : .clear, radius: 14, y: 6)
+                .shadow(color: shadowColor, radius: 14, y: 6)
                 .scaleEffect(configuration.isPressed ? 0.96 : (hovering ? 1.03 : 1.0))
                 .opacity(configuration.isPressed ? 0.9 : 1)
                 .onHover { hovering = $0 }
                 .animation(.spring(response: 0.25, dampingFraction: 0.72), value: configuration.isPressed)
                 .animation(.easeOut(duration: 0.15), value: hovering)
+        }
+
+        private var labelColor: Color {
+            if let palette = coverPalette {
+                return prominent ? palette.playButtonForeground : palette.primaryText
+            }
+            return prominent || onDarkSurface ? Color.white : Color.auraText
+        }
+
+        private var strokeColor: Color {
+            if let palette = coverPalette {
+                return prominent ? Color.clear : palette.separator
+            }
+            return prominent || onDarkSurface ? Color.white.opacity(0.24) : Color.auraStroke
+        }
+
+        private var shadowColor: Color {
+            guard prominent else { return .clear }
+            if coverPalette != nil { return Color.black.opacity(0.18) }
+            return Color.auraAccent.opacity(0.35)
         }
     }
 }
@@ -313,6 +337,7 @@ struct HoverCircleButtonStyle: ButtonStyle {
     }
 
     private struct HoverCircleBody: View {
+        @Environment(\.coverPagePalette) private var coverPalette
         let configuration: ButtonStyleConfiguration
         let size: CGFloat
         let active: Bool
@@ -321,11 +346,17 @@ struct HoverCircleButtonStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .font(.system(size: size * 0.46, weight: .semibold))
-                .foregroundStyle(active ? Color.auraAccentSoft : Color.auraText.opacity(hovering ? 1 : 0.82))
+                .foregroundStyle(
+                    coverPalette.map { active ? $0.primaryText : $0.primaryText.opacity(hovering ? 1 : 0.86) }
+                        ?? (active ? Color.auraAccentSoft : Color.auraText.opacity(hovering ? 1 : 0.82))
+                )
                 .frame(width: size, height: size)
                 .background(
                     Circle()
-                        .fill(Color.primary.opacity(configuration.isPressed ? 0.14 : (hovering ? 0.08 : 0)))
+                        .fill(
+                            coverPalette.map { $0.controlFill.opacity(configuration.isPressed ? 1.0 : (hovering ? 0.95 : 0.75)) }
+                                ?? Color.primary.opacity(configuration.isPressed ? 0.14 : (hovering ? 0.08 : 0))
+                        )
                 )
                 .scaleEffect(configuration.isPressed ? 0.9 : 1)
                 .animation(.easeOut(duration: 0.14), value: hovering)

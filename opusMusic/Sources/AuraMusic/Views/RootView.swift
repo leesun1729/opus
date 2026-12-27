@@ -23,23 +23,306 @@ struct RootView: View {
     }
 
     var body: some View {
+#if os(iOS)
+        iosNativeShell
+#else
+        macDesktopShell
+#endif
+    }
+
+#if os(iOS)
+    // MARK: - iOS / iPadOS 26 Native Liquid Glass Shell
+
+    private var syncedCloudPlaylists: [RemotePlaylistSummary] {
+        model.discovery.neteasePlaylists + model.discovery.kugouPlaylists
+    }
+
+    private var tabSelectionBinding: Binding<AppModel.MobileTab> {
+        Binding(
+            get: { model.mobileTab },
+            set: { newTab in
+                PlatformKeyboard.dismiss()
+                model.selectMobileTab(newTab)
+            }
+        )
+    }
+
+    private var homePathBinding: Binding<[AppModel.Destination]> {
+        Binding(
+            get: { model.homeNavPath },
+            set: { model.homeNavPath = $0 }
+        )
+    }
+
+    private var libraryPathBinding: Binding<[AppModel.Destination]> {
+        Binding(
+            get: { model.libraryNavPath },
+            set: { model.libraryNavPath = $0 }
+        )
+    }
+
+    private var searchPathBinding: Binding<[AppModel.Destination]> {
+        Binding(
+            get: { model.searchNavPath },
+            set: { model.searchNavPath = $0 }
+        )
+    }
+
+    private var iPadPathBinding: Binding<[AppModel.Destination]> {
+        Binding(
+            get: { model.iPadDetailNavPath },
+            set: { model.iPadDetailNavPath = $0 }
+        )
+    }
+
+    private var iosNativeShell: some View {
+        Group {
+            if isCompactMobile {
+                iosCompactTabView
+            } else {
+                iosRegularTabView
+            }
+        }
+        .onChange(of: settings.appearanceMode) { _, _ in settings.applyAppearanceNow() }
+        .onAppear { settings.applyAppearanceNow() }
+        .fullScreenCover(isPresented: Binding(
+            get: { model.isNowPlayingPresented },
+            set: { model.isNowPlayingPresented = $0 }
+        )) {
+            NowPlayingView(artworkNamespace: artworkNamespace)
+                .environment(model)
+                .environment(settings)
+        }
+        .sheet(isPresented: Binding(
+            get: { model.isSettingsSheetPresented },
+            set: { model.isSettingsSheetPresented = $0 }
+        )) {
+            NavigationStack {
+                SettingsView()
+                    .navigationTitle(settings.t("账号与设置", "Account & Settings"))
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button(settings.t("完成", "Done")) {
+                                model.isSettingsSheetPresented = false
+                            }
+                            .fontWeight(.semibold)
+                        }
+                    }
+            }
+            .environment(model)
+            .environment(settings)
+            .sheet(isPresented: Binding(
+                get: { model.isAccountSheetPresented },
+                set: { model.isAccountSheetPresented = $0 }
+            )) {
+                AccountSheet()
+                    .environment(model)
+                    .environment(settings)
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { model.isAccountSheetPresented && !model.isSettingsSheetPresented },
+            set: { if !$0 { model.isAccountSheetPresented = false } }
+        )) {
+            AccountSheet()
+                .environment(model)
+                .environment(settings)
+        }
+        .sheet(isPresented: Binding(
+            get: { model.isImportPresented },
+            set: { model.isImportPresented = $0 }
+        )) {
+            ImportPlaylistSheet()
+                .environment(model)
+        }
+        .sheet(isPresented: Binding(
+            get: { model.isQueuePresented && !model.isNowPlayingPresented },
+            set: { if !$0 { model.isQueuePresented = false } }
+        )) {
+            QueuePanel(isModalSheet: true)
+                .environment(model)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .overlay(alignment: .top) {
+            if let toast = model.toast {
+                ToastOverlay(toast: toast)
+                    .padding(.top, 12)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .onTapGesture { model.dismissToast() }
+                    .zIndex(40)
+            }
+        }
+        .animation(.spring(response: 0.38, dampingFraction: 0.84), value: model.toast)
+    }
+
+    private var iosCompactTabView: some View {
+        TabView(selection: tabSelectionBinding) {
+            Tab(settings.t("主页", "Home"), systemImage: "house.fill", value: AppModel.MobileTab.home) {
+                NavigationStack(path: homePathBinding) {
+                    HomeView()
+                        .navigationDestination(for: AppModel.Destination.self) { dest in
+                            destinationView(dest)
+                        }
+                }
+            }
+            Tab(settings.t("资料库", "Library"), systemImage: "music.note.list", value: AppModel.MobileTab.library) {
+                NavigationStack(path: libraryPathBinding) {
+                    CompactLibraryHubView(onOpenDestination: { dest in
+                        model.navigate(to: dest)
+                    })
+                    .navigationDestination(for: AppModel.Destination.self) { dest in
+                        destinationView(dest)
+                    }
+                }
+            }
+            Tab(settings.t("搜索", "Search"), systemImage: "magnifyingglass", value: AppModel.MobileTab.search, role: .search) {
+                NavigationStack(path: searchPathBinding) {
+                    SearchView()
+                        .navigationDestination(for: AppModel.Destination.self) { dest in
+                            destinationView(dest)
+                        }
+                }
+            }
+        }
+        .tint(Color.auraAccentSoft)
+        .tabBarMinimizeBehavior(.onScrollDown)
+        .tabViewBottomAccessory {
+            IOSMiniPlayerAccessory()
+        }
+    }
+
+    private var iosRegularTabView: some View {
+        TabView(selection: tabSelectionBinding) {
+            Tab(settings.t("主页", "Home"), systemImage: "house.fill", value: AppModel.MobileTab.home) {
+                NavigationStack(path: homePathBinding) {
+                    HomeView()
+                        .navigationDestination(for: AppModel.Destination.self) { dest in
+                            destinationView(dest)
+                        }
+                }
+            }
+            Tab(settings.t("资料库", "Library"), systemImage: "music.note.list", value: AppModel.MobileTab.library) {
+                NavigationStack(path: libraryPathBinding) {
+                    RecentlyAddedView()
+                        .navigationDestination(for: AppModel.Destination.self) { dest in
+                            destinationView(dest)
+                        }
+                }
+            }
+            Tab(settings.t("搜索", "Search"), systemImage: "magnifyingglass", value: AppModel.MobileTab.search, role: .search) {
+                NavigationStack(path: searchPathBinding) {
+                    SearchView()
+                        .navigationDestination(for: AppModel.Destination.self) { dest in
+                            destinationView(dest)
+                        }
+                }
+            }
+
+            TabSection(settings.t("资料库", "Library")) {
+                Tab(settings.t("最近添加", "Recently Added"), systemImage: "clock", value: AppModel.MobileTab.recentlyAdded) {
+                    NavigationStack(path: iPadPathBinding) {
+                        RecentlyAddedView()
+                            .navigationDestination(for: AppModel.Destination.self) { dest in
+                                destinationView(dest)
+                            }
+                    }
+                }
+                Tab(settings.t("艺人", "Artists"), systemImage: "music.mic", value: AppModel.MobileTab.artists) {
+                    NavigationStack(path: iPadPathBinding) {
+                        ArtistsView()
+                            .navigationDestination(for: AppModel.Destination.self) { dest in
+                                destinationView(dest)
+                            }
+                    }
+                }
+                Tab(settings.t("专辑", "Albums"), systemImage: "square.stack", value: AppModel.MobileTab.albums) {
+                    NavigationStack(path: iPadPathBinding) {
+                        AlbumsView()
+                            .navigationDestination(for: AppModel.Destination.self) { dest in
+                                destinationView(dest)
+                            }
+                    }
+                }
+                Tab(settings.t("歌曲", "Songs"), systemImage: "music.note", value: AppModel.MobileTab.songs) {
+                    NavigationStack(path: iPadPathBinding) {
+                        AllSongsView()
+                            .navigationDestination(for: AppModel.Destination.self) { dest in
+                                destinationView(dest)
+                            }
+                    }
+                }
+                Tab(settings.t("喜爱歌曲", "Favorites"), systemImage: "star.fill", value: AppModel.MobileTab.favorites) {
+                    NavigationStack(path: iPadPathBinding) {
+                        FavoritesView()
+                            .navigationDestination(for: AppModel.Destination.self) { dest in
+                                destinationView(dest)
+                            }
+                    }
+                }
+                Tab(settings.t("最近播放", "Recently Played"), systemImage: "clock.arrow.circlepath", value: AppModel.MobileTab.recent) {
+                    NavigationStack(path: iPadPathBinding) {
+                        RecentView()
+                            .navigationDestination(for: AppModel.Destination.self) { dest in
+                                destinationView(dest)
+                            }
+                    }
+                }
+                Tab(settings.t("所有播放列表", "All Playlists"), systemImage: "square.grid.2x2", value: AppModel.MobileTab.allPlaylists) {
+                    NavigationStack(path: iPadPathBinding) {
+                        AllPlaylistsView()
+                            .navigationDestination(for: AppModel.Destination.self) { dest in
+                                destinationView(dest)
+                            }
+                    }
+                }
+            }
+
+            TabSection(settings.t("播放列表", "Playlists")) {
+                ForEach(model.library.playlists) { playlist in
+                    Tab(playlist.name, systemImage: "music.note.list", value: AppModel.MobileTab.playlist(playlist.id)) {
+                        NavigationStack(path: iPadPathBinding) {
+                            PlaylistView(playlistId: playlist.id)
+                                .navigationDestination(for: AppModel.Destination.self) { dest in
+                                    destinationView(dest)
+                                }
+                        }
+                    }
+                }
+                ForEach(syncedCloudPlaylists) { summary in
+                    Tab(summary.name, systemImage: summary.isFavorites ? "star.fill" : "music.note.list", value: AppModel.MobileTab.remotePlaylist(summary)) {
+                        NavigationStack(path: iPadPathBinding) {
+                            RemotePlaylistDetailView(summary: summary)
+                                .navigationDestination(for: AppModel.Destination.self) { dest in
+                                    destinationView(dest)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+        .tabViewStyle(.sidebarAdaptable)
+        .tint(Color.auraAccentSoft)
+        .tabBarMinimizeBehavior(.onScrollDown)
+        .tabViewBottomAccessory {
+            IOSMiniPlayerAccessory()
+        }
+    }
+#endif
+
+#if os(macOS)
+    private var macDesktopShell: some View {
         ZStack(alignment: .topLeading) {
             AmbientBackground(accent: accentColor)
 
-            Group {
-                if isCompactMobile {
-                    compactMobileShell
-                } else {
-                    HStack(spacing: 0) {
-                        SidebarView()
-                            .padding(.leading, 12)
-                            .padding(.vertical, 12)
-                        mainArea
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
+            HStack(spacing: 0) {
+                SidebarView()
+                    .padding(.leading, 12)
+                    .padding(.vertical, 12)
+                mainArea
             }
-            .opacity(model.isNowPlayingPresented ? 0 : 1)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .allowsHitTesting(!model.isNowPlayingPresented)
             .accessibilityHidden(model.isNowPlayingPresented)
 
@@ -49,7 +332,7 @@ struct RootView: View {
                     .zIndex(10)
             }
 
-            if model.isQueuePresented && !isCompactMobile && !model.isNowPlayingPresented {
+            if model.isQueuePresented && !model.isNowPlayingPresented {
                 QueuePanel()
                     .padding(.top, 14)
                     .padding(.trailing, 14)
@@ -59,34 +342,14 @@ struct RootView: View {
                     .zIndex(20)
             }
         }
-#if os(macOS)
         .frame(minWidth: 1040, minHeight: 680)
         .background(WindowConfigurator(onFullScreenChange: { isFS in
             if model.isFullScreen != isFS {
                 model.isFullScreen = isFS
             }
         }))
-#else
-        .sheet(isPresented: Binding(
-            get: { isCompactMobile && model.isQueuePresented && !model.isNowPlayingPresented },
-            set: { if !$0 { model.isQueuePresented = false } }
-        )) {
-            QueuePanel(isModalSheet: true)
-                .environment(model)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-        }
-#endif
         .onChange(of: settings.appearanceMode) { _, _ in settings.applyAppearanceNow() }
-        .onChange(of: model.destination) { _, next in
-            switch next {
-            case .playlist, .remotePlaylist, .artist, .album,
-                 .artists, .albums, .songs, .allPlaylists, .favorites, .recent, .settings:
-                showsLibraryRoot = false
-            default:
-                break
-            }
-        }
+        .ignoresSafeArea(.keyboard, edges: .bottom)
         .sheet(isPresented: Binding(get: { model.isImportPresented }, set: { model.isImportPresented = $0 })) {
             ImportPlaylistSheet()
                 .environment(model)
@@ -106,152 +369,15 @@ struct RootView: View {
             }
         }
         .animation(.spring(response: 0.38, dampingFraction: 0.84), value: model.toast)
+        .animation(.spring(response: 0.38, dampingFraction: 0.88), value: model.isNowPlayingPresented)
         .onAppear {
             settings.applyAppearanceNow()
-#if os(macOS)
             WindowCoordinator.shared.register { openWindow(id: "main") }
             installKeyMonitor()
-#endif
         }
-#if os(macOS)
         .onDisappear { removeKeyMonitor() }
+    }
 #endif
-    }
-
-    // MARK: - iPhone / Compact iPad Shell (Apple Music 3-Tab Floating Liquid Glass Pill)
-
-    private enum CompactTab: Hashable {
-        case home
-        case library
-        case search
-    }
-
-    private var activeCompactTab: CompactTab {
-        switch model.destination {
-        case .home, .dailyMix, .radarMix, .settings:
-            return .home
-        case .search:
-            return .search
-        default:
-            return .library
-        }
-    }
-
-    @AuraState private var showsLibraryRoot = true
-
-    private var compactMobileShell: some View {
-        ZStack(alignment: .bottom) {
-            VStack(spacing: 0) {
-                if activeCompactTab == .library && !showsLibraryRoot {
-                    HStack(spacing: 8) {
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                showsLibraryRoot = true
-                            }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "chevron.left")
-                                    .font(.system(size: 13.5, weight: .bold))
-                                Text(settings.t("资料库", "Library"))
-                                    .font(.aura(14, .semibold))
-                            }
-                            .foregroundStyle(Color.auraAccentSoft)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .frame(minHeight: 36)
-                            .contentShape(Capsule())
-                            .auraGlassCapsule(interactive: true)
-                        }
-                        .buttonStyle(.plain)
-                        .contentShape(Capsule())
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.top, 10)
-                    .padding(.bottom, 2)
-                }
-
-                Group {
-                    if activeCompactTab == .library && showsLibraryRoot {
-                        CompactLibraryHubView(onOpenDestination: { dest in
-                            model.navigate(to: dest)
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                showsLibraryRoot = false
-                            }
-                        })
-                    } else {
-                        contentView
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            }
-
-            VStack(spacing: 10) {
-                if !model.isNowPlayingPresented, let current = model.currentTrack {
-                    CompactPlayerBarView(track: current, artworkNamespace: artworkNamespace)
-                }
-                compactTabBar
-            }
-            .padding(.horizontal, 14)
-            .padding(.bottom, 8)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var compactTabBar: some View {
-        HStack(spacing: 6) {
-            compactTabButton(.home, title: settings.t("主页", "Home"), symbol: "house.fill") {
-                model.navigate(to: .home, recordHistory: false)
-            }
-            compactTabButton(.library, title: settings.t("资料库", "Library"), symbol: "music.note.list") {
-                showsLibraryRoot = true
-                if activeCompactTab != .library {
-                    model.navigate(to: .recentlyAdded, recordHistory: false)
-                }
-            }
-            compactTabButton(.search, title: settings.t("搜索", "Search"), symbol: "magnifyingglass") {
-                model.navigate(to: .search, recordHistory: false)
-            }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .auraGlassCapsule()
-        .overlay(
-            Capsule(style: .continuous)
-                .strokeBorder(Color.auraStroke, lineWidth: 0.65)
-                .allowsHitTesting(false)
-        )
-    }
-
-    private func compactTabButton(
-        _ tab: CompactTab,
-        title: String,
-        symbol: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        let selected = activeCompactTab == tab
-        return Button {
-            withAnimation(.easeInOut(duration: 0.18)) {
-                action()
-            }
-        } label: {
-            VStack(spacing: 3) {
-                Image(systemName: symbol)
-                    .font(.system(size: 16, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
-            }
-            .foregroundStyle(selected ? Color.auraAccentSoft : Color.auraSecondary)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(selected ? Color.auraAccent.opacity(0.13) : Color.clear)
-            )
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-    }
 
     private var accentColor: Color {
         switch model.destination {
@@ -276,7 +402,12 @@ struct RootView: View {
 
     @ViewBuilder
     private var contentView: some View {
-        switch model.destination {
+        destinationView(model.destination)
+    }
+
+    @ViewBuilder
+    private func destinationView(_ destination: AppModel.Destination) -> some View {
+        switch destination {
         case .home:
             HomeView()
         case .search:
@@ -391,6 +522,7 @@ private struct CompactLibraryHubView: View {
 
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 22) {
+#if os(macOS)
                 HStack(alignment: .center) {
                     Text(settings.t("资料库", "Library"))
                         .font(.system(size: 32, weight: .bold))
@@ -398,6 +530,7 @@ private struct CompactLibraryHubView: View {
                     Spacer()
                 }
                 .padding(.top, 14)
+#endif
 
                 // Apple Music Library category rows
                 VStack(spacing: 0) {
@@ -474,8 +607,28 @@ private struct CompactLibraryHubView: View {
                 }
             }
             .padding(.horizontal, 18)
+#if os(iOS)
+            .padding(.top, 6)
+            .padding(.bottom, 28)
+#else
             .padding(.bottom, 176)
+#endif
         }
+#if os(iOS)
+        .background(AmbientBackground())
+        .navigationTitle(settings.t("资料库", "Library"))
+        .navigationBarTitleDisplayMode(.large)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    model.isSettingsSheetPresented = true
+                } label: {
+                    AccountAvatarView(profile: model.accounts.primaryProfile, size: 32)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+#endif
         .alert("新建歌单", isPresented: $isNewPlaylistPrompt) {
             TextField("歌单名称", text: $newPlaylistName)
             Button("取消", role: .cancel) {}

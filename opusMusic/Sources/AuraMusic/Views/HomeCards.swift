@@ -486,54 +486,73 @@ struct TrackCard: View {
 
 struct PlaylistCard: View {
     @Environment(AppModel.self) private var model
+    @Environment(AppSettings.self) private var settings
     let playlist: Playlist
     var cardSize: CGFloat = 166
 
     @AuraState private var hovering = false
 
+    private var settingsPlayLabel: String {
+        model.isPlayingPlaylist(playlist) ? settings.t("暂停", "Pause") : settings.t("播放", "Play")
+    }
+
+    private var showPlayOverlay: Bool {
+#if os(iOS)
+        return true
+#else
+        return hovering
+#endif
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ZStack(alignment: .bottomTrailing) {
+        Button {
+            model.navigate(to: .playlist(playlist.id))
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
                 PlaylistArtwork(playlist: playlist, size: cardSize, cornerRadius: 12)
-                Button {
-                    if model.isPlayingPlaylist(playlist) {
-                        model.togglePlayPause()
-                    } else {
-                        model.playPlaylist(playlist)
-                    }
-                } label: {
-                    Image(systemName: model.isPlayingPlaylist(playlist) ? "pause.fill" : "play.fill")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(Color.white)
-                        .frame(width: 36, height: 36)
-                        .background(
-                            Circle()
-                                .fill(Color.auraAccent)
-                                .shadow(color: Color.auraAccent.opacity(0.40), radius: 8, y: 3)
-                        )
+                    .frame(width: cardSize, height: cardSize)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(playlist.name)
+                        .font(.aura(13.5, .semibold))
+                        .foregroundStyle(Color.auraText)
+                        .lineLimit(1)
+                    Text("\(playlist.tracks.count) 首歌曲")
+                        .font(.aura(12))
+                        .foregroundStyle(Color.auraSecondary)
+                        .lineLimit(1)
                 }
-                .buttonStyle(.plain)
-                .padding(9)
-                .opacity(hovering ? 1 : 0)
-                .scaleEffect(hovering ? 1 : 0.86)
             }
-            .frame(width: cardSize, height: cardSize)
+            .frame(width: cardSize, alignment: .leading)
             .contentShape(Rectangle())
-            .onTapGesture {
-                model.navigate(to: .playlist(playlist.id))
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(playlist.name)
-                    .font(.aura(13.5, .semibold))
-                    .foregroundStyle(Color.auraText)
-                    .lineLimit(1)
-                Text("\(playlist.tracks.count) 首歌曲")
-                    .font(.aura(12))
-                    .foregroundStyle(Color.auraSecondary)
-                    .lineLimit(1)
-            }
         }
-        .frame(width: cardSize, alignment: .leading)
+        .buttonStyle(.plain)
+        .overlay(alignment: .topLeading) {
+            Button {
+                if model.isPlayingPlaylist(playlist) {
+                    model.togglePlayPause()
+                } else {
+                    model.playPlaylist(playlist)
+                }
+            } label: {
+                Image(systemName: model.isPlayingPlaylist(playlist) ? "pause.fill" : "play.fill")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Color.white)
+                    .frame(width: 36, height: 36)
+                    .background(
+                        Circle()
+                            .fill(Color.auraAccent)
+                            .shadow(color: Color.auraAccent.opacity(0.40), radius: 8, y: 3)
+                    )
+                    .padding(9)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .frame(width: 54, height: 54)
+            .offset(x: CGFloat(cardSize) - 54, y: CGFloat(cardSize) - 54)
+            .opacity(showPlayOverlay ? 1 : 0)
+            .allowsHitTesting(showPlayOverlay)
+            .accessibilityLabel(settingsPlayLabel)
+        }
         .onHover { hovering = $0 }
         .contextMenu {
             Button {

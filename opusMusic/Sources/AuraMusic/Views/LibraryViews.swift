@@ -5,9 +5,11 @@ import SwiftUI
 struct DetailBackHeaderBar: View {
     @Environment(AppModel.self) private var model
     @Environment(AppSettings.self) private var settings
+    @Environment(\.coverPagePalette) private var coverPalette
     var title: String = ""
 
     var body: some View {
+#if os(macOS)
         if model.canNavigateBack {
             HStack(spacing: 10) {
                 Button {
@@ -19,17 +21,22 @@ struct DetailBackHeaderBar: View {
                         Text(settings.t("返回", "Back"))
                             .font(.aura(13.5, .semibold))
                     }
-                    .foregroundStyle(Color.auraAccentSoft)
+                    .foregroundStyle(coverPalette?.primaryText ?? Color.auraAccentSoft)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
                     .frame(minHeight: 36)
+                    .background {
+                        if let palette = coverPalette {
+                            Capsule(style: .continuous)
+                                .fill(palette.controlFill.opacity(0.88))
+                                .overlay(
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(palette.separator, lineWidth: 0.65)
+                                )
+                        }
+                    }
                     .contentShape(Capsule())
-                    .auraGlassCapsule(interactive: true)
-                    .overlay(
-                        Capsule(style: .continuous)
-                            .strokeBorder(Color.auraStroke, lineWidth: 0.65)
-                            .allowsHitTesting(false)
-                    )
+                    .modifier(OptionalBackGlass(enabled: coverPalette == nil))
                 }
                 .buttonStyle(.plain)
                 .contentShape(Capsule())
@@ -37,12 +44,32 @@ struct DetailBackHeaderBar: View {
                 if !title.isEmpty {
                     Text(title)
                         .font(.aura(14, .semibold))
-                        .foregroundStyle(Color.auraSecondary)
+                        .foregroundStyle(coverPalette?.secondaryText ?? Color.auraSecondary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }
             .padding(.bottom, 6)
+        }
+#endif
+    }
+}
+
+private struct OptionalBackGlass: ViewModifier {
+    let enabled: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .auraGlassCapsule(interactive: true)
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(Color.auraStroke, lineWidth: 0.65)
+                        .allowsHitTesting(false)
+                )
+        } else {
+            content
         }
     }
 }
@@ -75,6 +102,7 @@ struct RecentlyAddedView: View {
 
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 24) {
+#if os(macOS)
                 HStack {
                     Text(settings.t("最近添加", "Recently Added"))
                         .font(.system(size: isCompact ? 30 : 34, weight: .bold))
@@ -88,6 +116,7 @@ struct RecentlyAddedView: View {
                     .buttonStyle(AccentPillButtonStyle(prominent: false))
                 }
                 .padding(.top, 8)
+#endif
 
                 if model.library.playlists.isEmpty && syncedCloudPlaylists.isEmpty && model.derivedAlbums.isEmpty {
                     EmptyStateView(
@@ -129,9 +158,28 @@ struct RecentlyAddedView: View {
                 }
             }
             .padding(.horizontal, isCompact ? 18 : 32)
+#if os(iOS)
+            .padding(.top, 4)
+            .padding(.bottom, 28)
+#else
             .padding(.top, isCompact ? 14 : 24)
             .padding(.bottom, isCompact ? 176 : 124)
+#endif
         }
+#if os(iOS)
+        .background(AmbientBackground())
+        .navigationTitle(settings.t("最近添加", "Recently Added"))
+        .navigationBarTitleDisplayMode(.large)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    model.isImportPresented = true
+                } label: {
+                    Label(settings.t("导入歌单", "Import"), systemImage: "square.and.arrow.down")
+                }
+            }
+        }
+#endif
     }
 }
 
@@ -160,10 +208,12 @@ struct ArtistsView: View {
 
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 22) {
+#if os(macOS)
                 Text(settings.t("艺人", "Artists"))
                     .font(.system(size: isCompact ? 30 : 34, weight: .bold))
                     .foregroundStyle(Color.auraText)
                     .padding(.top, 8)
+#endif
 
                 if artists.isEmpty {
                     EmptyStateView(
@@ -203,20 +253,32 @@ struct ArtistsView: View {
                 }
             }
             .padding(.horizontal, isCompact ? 18 : 32)
+#if os(iOS)
+            .padding(.top, 4)
+            .padding(.bottom, 28)
+#else
             .padding(.top, isCompact ? 14 : 24)
             .padding(.bottom, isCompact ? 176 : 124)
+#endif
         }
+#if os(iOS)
+        .background(AmbientBackground())
+        .navigationTitle(settings.t("艺人", "Artists"))
+        .navigationBarTitleDisplayMode(.large)
+#endif
     }
 }
 
-/// Full-bleed Apple Music–inspired Artist detail page with tinted header banner,
-/// prominent circular Play button, Top Songs list, and Albums shelf.
+/// Full-bleed Apple Music–inspired Artist detail page with sharp progressive
+/// portrait hero, extracted dark artist theme, cutout play circle, and albums shelf.
 struct ArtistDetailView: View {
     @Environment(AppModel.self) private var model
     let artistName: String
 #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 #endif
+    @AuraState private var scrollOffset: CGFloat = 0
+    @AuraState private var extractedTheme: CoverBackdropColor? = nil
 
     private var isCompact: Bool {
 #if os(iOS)
@@ -241,95 +303,150 @@ struct ArtistDetailView: View {
         )
     }
 
+    private var normalizedCoverURL: String {
+        let u = artistSummary.coverUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        if u.hasPrefix("//") { return "https:" + u }
+        if u.hasPrefix("http://") { return "https://" + u.dropFirst(7) }
+        return u
+    }
+
+    private var resolvedTheme: CoverBackdropColor {
+        if let extractedTheme { return extractedTheme }
+        let url = normalizedCoverURL
+        if !url.isEmpty, let cached = ArtworkStore.shared.cachedArtistTheme(forURL: url) {
+            return cached
+        }
+        return CoverBackdropColor.fallback(seed: artistName)
+    }
+
     var body: some View {
         let info = artistSummary
-        let bannerHeight: CGFloat = isCompact ? 340 : 300
+        let theme = resolvedTheme
+        let palette = CoverPagePalette(backdrop: theme, forceDark: true)
+        let heroHeight: CGFloat = isCompact ? 480 : 420
+        let upward = max(0, -scrollOffset)
+        let shadeFactor = max(0.62, 1.0 - Double(upward) / 900.0)
+
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 22) {
-                // Unified Back button matching Daily Mix, Personal Radar & Playlists (100% consistent color & hitbox)
                 DetailBackHeaderBar()
                     .padding(.horizontal, isCompact ? 18 : 32)
 
-                // Full-bleed Apple Music Artist Hero Banner
-                ZStack {
-                    FillRemoteArtworkView(
-                        url: info.coverUrl,
-                        seed: info.name,
-                        maxPixel: 256
-                    )
-                    .frame(maxWidth: .infinity)
-                    .frame(height: bannerHeight)
-                    .blur(radius: isCompact ? 8 : 24)
-                    .scaleEffect(isCompact ? 1.04 : 1.12)
-                    .clipped()
-                    .drawingGroup()
+                if isCompact {
+                    VStack(spacing: 14) {
+                        Color.clear.frame(height: 300)
+                        VStack(spacing: 4) {
+                            Text(info.name)
+                                .font(.system(size: 34, weight: .bold))
+                                .foregroundStyle(Color.white)
+                                .multilineTextAlignment(.center)
+                                .lineLimit(2)
+                                .minimumScaleFactor(0.68)
+                            Text("艺人 · \(info.tracks.count) 首歌曲")
+                                .font(.aura(13, .medium))
+                                .foregroundStyle(palette.secondaryText)
+                        }
 
-                    LinearGradient(
-                        stops: [
-                            .init(color: Color.black.opacity(0.22), location: 0.0),
-                            .init(color: Color.black.opacity(0.14), location: 0.34),
-                            .init(color: Color.black.opacity(0.46), location: 0.68),
-                            .init(color: Color.black.opacity(0.82), location: 1.0),
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: bannerHeight)
-
-                    // Bottom artist identity & Apple Music actions
-                    VStack {
-                        Spacer(minLength: 0)
-                        if isCompact {
-                            VStack(spacing: 12) {
-                                RemoteCoverView(
-                                    url: info.coverUrl,
-                                    seed: info.name,
-                                    size: 112,
-                                    isCircle: true,
-                                    shadow: true,
-                                    placeholderSymbol: "music.mic"
-                                )
-                                .overlay(Circle().strokeBorder(Color.white.opacity(0.36), lineWidth: 1.5))
-
-                                VStack(spacing: 4) {
-                                    Text(info.name)
-                                        .font(.system(size: 30, weight: .heavy))
-                                        .foregroundStyle(Color.white)
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.7)
-                                    Text("艺人 · \(info.tracks.count) 首歌曲")
-                                        .font(.aura(13, .medium))
-                                        .foregroundStyle(Color.white.opacity(0.76))
+                        HStack(spacing: 22) {
+                            Button {
+                                if !info.tracks.isEmpty {
+                                    model.shufflePlay(info.tracks)
                                 }
+                            } label: {
+                                Image(systemName: "shuffle")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundStyle(Color.white)
+                                    .frame(width: 48, height: 48)
+                                    .background(Circle().fill(Color.white.opacity(0.14)))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(info.tracks.isEmpty)
 
-                                HStack(spacing: 16) {
-                                    Button {
-                                        if !info.tracks.isEmpty {
-                                            model.shufflePlay(info.tracks)
-                                        }
-                                    } label: {
-                                        Image(systemName: "shuffle")
-                                            .font(.system(size: 16, weight: .semibold))
-                                            .foregroundStyle(Color.white)
-                                            .frame(width: 44, height: 44)
-                                            .background(Circle().fill(Color.white.opacity(0.22)))
+                            Button {
+                                if !info.tracks.isEmpty {
+                                    model.playContext(info.tracks, startingAt: 0)
+                                }
+                            } label: {
+                                Circle()
+                                    .fill(Color.white)
+                                    .overlay {
+                                        Image(systemName: "play.fill")
+                                            .font(.system(size: 30, weight: .bold))
+                                            .offset(x: 2)
+                                            .blendMode(.destinationOut)
                                     }
-                                    .buttonStyle(.plain)
-                                    .disabled(info.tracks.isEmpty)
+                                    .compositingGroup()
+                                    .frame(width: 68, height: 68)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(info.tracks.isEmpty)
 
+                            Button {
+                                model.searchQuery = info.name
+                                model.submitSearch()
+                                model.navigate(to: .search)
+                            } label: {
+                                Image(systemName: "magnifyingglass")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundStyle(Color.white)
+                                    .frame(width: 48, height: 48)
+                                    .background(Circle().fill(Color.white.opacity(0.14)))
+                            }
+                            .buttonStyle(.plain)
+                            .help("搜索更多歌曲")
+                        }
+                        .padding(.top, 2)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 20)
+                } else {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Color.clear.frame(height: 150)
+                        HStack(alignment: .bottom, spacing: 24) {
+                            RemoteCoverView(
+                                url: info.coverUrl,
+                                seed: info.name,
+                                size: 144,
+                                isCircle: true,
+                                shadow: true,
+                                placeholderSymbol: "music.mic"
+                            )
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.32), lineWidth: 1.5))
+
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("ARTIST")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .tracking(1.6)
+                                    .foregroundStyle(palette.secondaryText)
+                                Text(info.name)
+                                    .font(.system(size: 40, weight: .heavy))
+                                    .foregroundStyle(Color.white)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.65)
+                                Text("\(info.tracks.count) 首歌曲 · \(info.albums.count) 张专辑")
+                                    .font(.aura(13.5, .medium))
+                                    .foregroundStyle(palette.secondaryText)
+
+                                HStack(spacing: 12) {
                                     Button {
                                         if !info.tracks.isEmpty {
                                             model.playContext(info.tracks, startingAt: 0)
                                         }
                                     } label: {
-                                        Image(systemName: "play.fill")
-                                            .font(.system(size: 20, weight: .bold))
-                                            .foregroundStyle(Color.white)
-                                            .frame(width: 56, height: 56)
-                                            .background(Circle().fill(Color.auraAccent))
-                                            .shadow(color: Color.auraAccent.opacity(0.45), radius: 14, y: 5)
+                                        Label("播放", systemImage: "play.fill")
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(AccentPillButtonStyle(prominent: true))
+                                    .disabled(info.tracks.isEmpty)
+
+                                    Button {
+                                        if !info.tracks.isEmpty {
+                                            model.shufflePlay(info.tracks)
+                                        }
+                                    } label: {
+                                        Label("随机播放", systemImage: "shuffle")
+                                    }
+                                    .buttonStyle(AccentPillButtonStyle(prominent: false))
                                     .disabled(info.tracks.isEmpty)
 
                                     Button {
@@ -337,100 +454,24 @@ struct ArtistDetailView: View {
                                         model.submitSearch()
                                         model.navigate(to: .search)
                                     } label: {
-                                        Image(systemName: "magnifyingglass")
-                                            .font(.system(size: 16, weight: .semibold))
-                                            .foregroundStyle(Color.white)
-                                            .frame(width: 44, height: 44)
-                                            .background(Circle().fill(Color.white.opacity(0.22)))
+                                        Label("搜索更多", systemImage: "magnifyingglass")
                                     }
-                                    .buttonStyle(.plain)
-                                    .help("搜索更多歌曲")
+                                    .buttonStyle(AccentPillButtonStyle(prominent: false))
                                 }
+                                .padding(.top, 4)
                             }
-                            .padding(.horizontal, 20)
-                            .padding(.bottom, 22)
-                        } else {
-                            HStack(alignment: .bottom, spacing: 24) {
-                                RemoteCoverView(
-                                    url: info.coverUrl,
-                                    seed: info.name,
-                                    size: 144,
-                                    isCircle: true,
-                                    shadow: true,
-                                    placeholderSymbol: "music.mic"
-                                )
-                                .overlay(Circle().strokeBorder(Color.white.opacity(0.38), lineWidth: 2))
-
-                                VStack(alignment: .leading, spacing: 10) {
-                                    Text("ARTIST")
-                                        .font(.system(size: 11, weight: .bold))
-                                        .tracking(1.6)
-                                        .foregroundStyle(Color.white.opacity(0.74))
-                                    Text(info.name)
-                                        .font(.system(size: 40, weight: .heavy))
-                                        .foregroundStyle(Color.white)
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.65)
-                                    Text("\(info.tracks.count) 首歌曲 · \(info.albums.count) 张专辑")
-                                        .font(.aura(13.5, .medium))
-                                        .foregroundStyle(Color.white.opacity(0.78))
-
-                                    HStack(spacing: 12) {
-                                        Button {
-                                            if !info.tracks.isEmpty {
-                                                model.playContext(info.tracks, startingAt: 0)
-                                            }
-                                        } label: {
-                                            Label("播放", systemImage: "play.fill")
-                                        }
-                                        .buttonStyle(AccentPillButtonStyle(prominent: true))
-                                        .disabled(info.tracks.isEmpty)
-
-                                        Button {
-                                            if !info.tracks.isEmpty {
-                                                model.shufflePlay(info.tracks)
-                                            }
-                                        } label: {
-                                            Label("随机播放", systemImage: "shuffle")
-                                        }
-                                        .buttonStyle(AccentPillButtonStyle(prominent: false, onDarkSurface: true))
-                                        .disabled(info.tracks.isEmpty)
-
-                                        Button {
-                                            model.searchQuery = info.name
-                                            model.submitSearch()
-                                            model.navigate(to: .search)
-                                        } label: {
-                                            Label("搜索更多", systemImage: "magnifyingglass")
-                                        }
-                                        .buttonStyle(AccentPillButtonStyle(prominent: false, onDarkSurface: true))
-                                    }
-                                    .padding(.top, 4)
-                                }
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, 28)
-                            .padding(.bottom, 26)
+                            Spacer(minLength: 0)
                         }
                     }
-                    .frame(height: bannerHeight)
+                    .padding(.horizontal, 32)
                 }
-                .frame(maxWidth: .infinity)
-                .frame(height: bannerHeight)
-                .clipShape(RoundedRectangle(cornerRadius: isCompact ? 0 : 24, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: isCompact ? 0 : 24, style: .continuous)
-                        .strokeBorder(Color.white.opacity(isCompact ? 0 : 0.14), lineWidth: 0.7)
-                )
-                .shadow(color: Color.black.opacity(isCompact ? 0 : 0.18), radius: 20, y: 10)
-                .padding(.horizontal, isCompact ? 0 : 32)
 
                 // Top Songs
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         Text("歌曲排行")
                             .font(.system(size: 21, weight: .bold))
-                            .foregroundStyle(Color.auraText)
+                            .foregroundStyle(Color.white)
                         Spacer()
                         Button("搜索更多") {
                             model.searchQuery = info.name
@@ -438,7 +479,7 @@ struct ArtistDetailView: View {
                             model.navigate(to: .search)
                         }
                         .font(.aura(13, .semibold))
-                        .foregroundStyle(Color.auraAccentSoft)
+                        .foregroundStyle(palette.secondaryText)
                         .buttonStyle(.plain)
                     }
 
@@ -469,7 +510,7 @@ struct ArtistDetailView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         Text("专辑")
                             .font(.system(size: 21, weight: .bold))
-                            .foregroundStyle(Color.auraText)
+                            .foregroundStyle(Color.white)
                             .padding(.horizontal, isCompact ? 18 : 32)
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(spacing: 18) {
@@ -482,8 +523,66 @@ struct ArtistDetailView: View {
                     }
                 }
             }
-            .padding(.top, isCompact ? 14 : 42)
-            .padding(.bottom, isCompact ? 176 : 124)
+#if os(iOS)
+            .padding(.top, isCompact ? 0 : 12)
+            .padding(.bottom, 28)
+#else
+            .padding(.top, 36)
+            .padding(.bottom, 124)
+#endif
+        }
+        .onScrollGeometryChange(for: CGFloat.self) { geo in
+            -(geo.contentOffset.y + geo.contentInsets.top)
+        } action: { _, y in
+            scrollOffset = y
+        }
+        .background(alignment: .top) {
+            ImmersiveFullBleedBackdrop(
+                scrollOffset: scrollOffset,
+                heroHeight: heroHeight,
+                pageBackground: theme.dimmed(by: shadeFactor),
+                softBlur: !isCompact,
+                fadeStart: isCompact ? 0.34 : 0.25
+            ) {
+                SoftenedCoverHeroImage(
+                    url: normalizedCoverURL,
+                    seed: info.name,
+                    heroHeight: heroHeight,
+                    isWide: !isCompact
+                )
+            }
+#if os(iOS)
+            .ignoresSafeArea(edges: .top)
+#endif
+        }
+        .background {
+            theme.dimmed(by: shadeFactor).ignoresSafeArea()
+        }
+        .environment(\.coverPagePalette, palette)
+        .environment(\.colorScheme, .dark)
+#if os(iOS)
+        .ignoresSafeArea(edges: .top)
+        .scrollEdgeEffectHidden(true, for: .top)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .tabBar)
+#endif
+        .task(id: normalizedCoverURL) {
+            let url = normalizedCoverURL
+            guard !url.isEmpty else {
+                extractedTheme = nil
+                return
+            }
+            if let cached = ArtworkStore.shared.cachedArtistTheme(forURL: url) {
+                extractedTheme = cached
+                return
+            }
+            if let color = await ArtworkStore.shared.artistTheme(forURL: url), !Task.isCancelled {
+                withAnimation(.easeOut(duration: 0.28)) {
+                    extractedTheme = color
+                }
+            }
         }
     }
 }
@@ -546,10 +645,12 @@ struct AlbumsView: View {
 
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 22) {
+#if os(macOS)
                 Text(settings.t("专辑", "Albums"))
                     .font(.system(size: isCompact ? 30 : 34, weight: .bold))
                     .foregroundStyle(Color.auraText)
                     .padding(.top, 8)
+#endif
 
                 if albums.isEmpty {
                     EmptyStateView(
@@ -566,9 +667,19 @@ struct AlbumsView: View {
                 }
             }
             .padding(.horizontal, isCompact ? 18 : 32)
+#if os(iOS)
+            .padding(.top, 4)
+            .padding(.bottom, 28)
+#else
             .padding(.top, isCompact ? 14 : 24)
             .padding(.bottom, isCompact ? 176 : 124)
+#endif
         }
+#if os(iOS)
+        .background(AmbientBackground())
+        .navigationTitle(settings.t("专辑", "Albums"))
+        .navigationBarTitleDisplayMode(.large)
+#endif
     }
 }
 
@@ -598,6 +709,17 @@ struct AlbumDetailView: View {
                 tracks: tracks,
                 emptyTitle: "专辑暂无曲目",
                 emptyMessage: "尝试在搜索页搜索该专辑获取更多歌曲。",
+                backdropCoverURL: tracks.first?.normalizedCoverUrl,
+                backdropTrack: tracks.first,
+                fullBleedArt: {
+                    AnyView(
+                        SoftenedCoverHeroImage(
+                            url: tracks.first?.normalizedCoverUrl ?? "",
+                            seed: albumName,
+                            heroHeight: 460
+                        )
+                    )
+                },
                 onPlay: { model.playContext(tracks, startingAt: 0) },
                 onShuffle: { model.shufflePlay(tracks) }
             ) {
@@ -646,6 +768,7 @@ struct AllSongsView: View {
         let tracks = filteredTracks
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 18) {
+#if os(macOS)
                 HStack(alignment: .center, spacing: 12) {
                     Text(settings.t("歌曲", "Songs"))
                         .font(.system(size: isCompact ? 30 : 34, weight: .bold))
@@ -689,6 +812,25 @@ struct AllSongsView: View {
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
                         .fill(Color.auraInputBg)
                 )
+#else
+                if !tracks.isEmpty {
+                    HStack(spacing: 12) {
+                        Button {
+                            model.playContext(tracks, startingAt: 0)
+                        } label: {
+                            Label(settings.t("播放", "Play"), systemImage: "play.fill")
+                        }
+                        .buttonStyle(AccentPillButtonStyle(prominent: true))
+                        Button {
+                            model.shufflePlay(tracks)
+                        } label: {
+                            Label(settings.t("随机播放", "Shuffle"), systemImage: "shuffle")
+                        }
+                        .buttonStyle(AccentPillButtonStyle(prominent: false))
+                        Spacer()
+                    }
+                }
+#endif
 
                 if tracks.isEmpty {
                     EmptyStateView(
@@ -705,9 +847,20 @@ struct AllSongsView: View {
                 }
             }
             .padding(.horizontal, isCompact ? 18 : 32)
+#if os(iOS)
+            .padding(.top, 4)
+            .padding(.bottom, 28)
+#else
             .padding(.top, isCompact ? 14 : 24)
             .padding(.bottom, isCompact ? 176 : 124)
+#endif
         }
+#if os(iOS)
+        .background(AmbientBackground())
+        .navigationTitle(settings.t("歌曲", "Songs"))
+        .navigationBarTitleDisplayMode(.large)
+        .searchable(text: $filterText, prompt: settings.t("在资料库歌曲中筛选…", "Filter library songs…"))
+#endif
     }
 }
 
@@ -733,6 +886,7 @@ struct AllPlaylistsView: View {
 
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 26) {
+#if os(macOS)
                 HStack {
                     Text("所有播放列表")
                         .font(.system(size: isCompact ? 28 : 34, weight: .bold))
@@ -746,6 +900,7 @@ struct AllPlaylistsView: View {
                     .buttonStyle(AccentPillButtonStyle(prominent: false))
                 }
                 .padding(.top, 8)
+#endif
 
                 if !model.library.playlists.isEmpty {
                     VStack(alignment: .leading, spacing: 14) {
@@ -784,9 +939,28 @@ struct AllPlaylistsView: View {
                 }
             }
             .padding(.horizontal, isCompact ? 18 : 32)
+#if os(iOS)
+            .padding(.top, 4)
+            .padding(.bottom, 28)
+#else
             .padding(.top, isCompact ? 14 : 24)
             .padding(.bottom, isCompact ? 176 : 124)
+#endif
         }
+#if os(iOS)
+        .background(AmbientBackground())
+        .navigationTitle("所有播放列表")
+        .navigationBarTitleDisplayMode(.large)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    model.isImportPresented = true
+                } label: {
+                    Label("导入歌单", systemImage: "square.and.arrow.down")
+                }
+            }
+        }
+#endif
     }
 }
 
@@ -814,6 +988,19 @@ struct DailyMixView: View {
             tracks: songs,
             emptyTitle: settings.t("暂无每日推荐", "No Daily Picks Yet"),
             emptyMessage: settings.t("请检查网络连接或点击刷新重试。", "Check your connection and refresh."),
+            presetBackdrop: .dailyMix,
+            fullBleedArt: {
+                AnyView(
+                    ZStack {
+                        DailyMixHeroBackground()
+                        Text(settings.t("每日推荐", "Daily Mix"))
+                            .font(.system(size: 46, weight: .heavy))
+                            .foregroundStyle(Color.white.opacity(0.92))
+                            .shadow(color: .black.opacity(0.18), radius: 14, y: 4)
+                            .offset(y: -44)
+                    }
+                )
+            },
             onPlay: { model.playContext(songs, startingAt: 0) },
             onShuffle: { model.shufflePlay(songs) }
         ) {
@@ -851,6 +1038,19 @@ struct RadarMixView: View {
             tracks: songs,
             emptyTitle: settings.t("暂无雷达推荐", "No Radar Picks Yet"),
             emptyMessage: settings.t("登录网易云音乐账号后可获取专属私人漫游推荐。", "Sign in with NetEase to unlock your personal radio."),
+            presetBackdrop: .radarMix,
+            fullBleedArt: {
+                AnyView(
+                    ZStack {
+                        RadarHeroBackground()
+                        Text(settings.t("私人雷达", "Radar"))
+                            .font(.system(size: 46, weight: .heavy))
+                            .foregroundStyle(Color.white.opacity(0.92))
+                            .shadow(color: .black.opacity(0.18), radius: 14, y: 4)
+                            .offset(y: -44)
+                    }
+                )
+            },
             onPlay: { model.playContext(songs, startingAt: 0) },
             onShuffle: { model.shufflePlay(songs) }
         ) {
@@ -874,6 +1074,8 @@ struct RemotePlaylistDetailView: View {
 #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 #endif
+    @AuraState private var scrollOffset: CGFloat = 0
+    @AuraState private var extractedBackdrop: CoverBackdropColor? = nil
 
     private var isCompact: Bool {
 #if os(iOS)
@@ -881,6 +1083,13 @@ struct RemotePlaylistDetailView: View {
 #else
         false
 #endif
+    }
+
+    private func normalizedCoverURL(for item: RemotePlaylistSummary) -> String {
+        let u = item.normalizedCoverUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        if u.hasPrefix("//") { return "https:" + u }
+        if u.hasPrefix("http://") { return "https://" + u.dropFirst(7) }
+        return u
     }
 
     var body: some View {
@@ -891,23 +1100,29 @@ struct RemotePlaylistDetailView: View {
         let tracks = detail?.tracks ?? []
         let resolvedSummary = detail?.playlist ?? summary
         let total = tracks.reduce(0) { $0 + max(0, $1.durationMs) }
+        let coverURL = normalizedCoverURL(for: resolvedSummary)
+        let backdrop = extractedBackdrop
+            ?? ArtworkStore.shared.cachedDominantColor(forURL: coverURL)
+            ?? CoverBackdropColor.fallback(seed: resolvedSummary.name)
+        let palette = CoverPagePalette(backdrop: backdrop)
+        let heroHeight: CGFloat = isCompact ? 460 : 380
 
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 20) {
                 DetailBackHeaderBar()
 
-                // Apple Music editorial split header
+                // Full-bleed cover spacer on compact iPhone; split cover header on wide iPad/macOS
                 Group {
                     if isCompact {
-                        VStack(spacing: 14) {
-                            RemoteCoverView(
-                                url: resolvedSummary.normalizedCoverUrl,
-                                seed: resolvedSummary.name,
-                                size: 204,
-                                cornerRadius: 16,
-                                shadow: true
+                        VStack(spacing: 6) {
+                            Color.clear.frame(height: 270)
+                            headerText(
+                                resolvedSummary,
+                                trackCount: tracks.isEmpty ? resolvedSummary.trackCount : tracks.count,
+                                totalDuration: total,
+                                centered: true,
+                                palette: palette
                             )
-                            headerText(resolvedSummary, trackCount: tracks.isEmpty ? resolvedSummary.trackCount : tracks.count, totalDuration: total, centered: true)
                         }
                         .frame(maxWidth: .infinity)
                     } else {
@@ -919,7 +1134,13 @@ struct RemotePlaylistDetailView: View {
                                 cornerRadius: 16,
                                 shadow: true
                             )
-                            headerText(resolvedSummary, trackCount: tracks.isEmpty ? resolvedSummary.trackCount : tracks.count, totalDuration: total, centered: false)
+                            headerText(
+                                resolvedSummary,
+                                trackCount: tracks.isEmpty ? resolvedSummary.trackCount : tracks.count,
+                                totalDuration: total,
+                                centered: false,
+                                palette: palette
+                            )
                             Spacer(minLength: 0)
                         }
                     }
@@ -931,6 +1152,7 @@ struct RemotePlaylistDetailView: View {
                         if !tracks.isEmpty { model.playContext(tracks, startingAt: 0) }
                     } label: {
                         Label("播放", systemImage: "play.fill")
+                            .frame(maxWidth: isCompact ? .infinity : nil)
                     }
                     .buttonStyle(AccentPillButtonStyle(prominent: true))
                     .disabled(tracks.isEmpty)
@@ -939,11 +1161,12 @@ struct RemotePlaylistDetailView: View {
                         if !tracks.isEmpty { model.shufflePlay(tracks) }
                     } label: {
                         Label("随机播放", systemImage: "shuffle")
+                            .frame(maxWidth: isCompact ? .infinity : nil)
                     }
                     .buttonStyle(AccentPillButtonStyle(prominent: false))
                     .disabled(tracks.isEmpty)
 
-                    if !tracks.isEmpty {
+                    if !tracks.isEmpty && !isCompact {
                         Button {
                             model.saveRemotePlaylistToLibrary(resolvedSummary, tracks: tracks)
                         } label: {
@@ -952,7 +1175,19 @@ struct RemotePlaylistDetailView: View {
                         .buttonStyle(AccentPillButtonStyle(prominent: false))
                     }
 
-                    Spacer()
+                    if !isCompact {
+                        Spacer()
+                    }
+
+                    if !tracks.isEmpty && isCompact {
+                        Button {
+                            model.saveRemotePlaylistToLibrary(resolvedSummary, tracks: tracks)
+                        } label: {
+                            Image(systemName: "plus")
+                        }
+                        .buttonStyle(HoverCircleButtonStyle(size: 36))
+                        .help("加入资料库")
+                    }
 
                     Button {
                         model.loadRemotePlaylistIfNeeded(summary, force: true)
@@ -960,22 +1195,22 @@ struct RemotePlaylistDetailView: View {
                         Image(systemName: "arrow.clockwise")
                             .font(.system(size: 13.5, weight: .semibold))
                     }
-                    .buttonStyle(HoverCircleButtonStyle(size: 32))
+                    .buttonStyle(HoverCircleButtonStyle(size: 36))
                     .help("重新加载歌单")
                 }
 
                 Rectangle()
-                    .fill(Color.auraSeparator)
-                    .frame(height: 0.7)
+                    .fill(palette.separator)
+                    .frame(height: 0.6)
 
                 if isLoading && tracks.isEmpty {
                     HStack(spacing: 12) {
                         ProgressView()
                             .controlSize(.small)
-                            .tint(Color.auraAccentSoft)
+                            .tint(palette.primaryText)
                         Text("正在加载歌单曲目…")
                             .font(.aura(13.5))
-                            .foregroundStyle(Color.auraSecondary)
+                            .foregroundStyle(palette.secondaryText)
                     }
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 48)
@@ -1001,44 +1236,107 @@ struct RemotePlaylistDetailView: View {
                     }
                     Text("\(tracks.count) 首歌曲 · \(Fmt.totalDuration(total))")
                         .font(.aura(12))
-                        .foregroundStyle(Color.auraTertiary)
+                        .foregroundStyle(palette.secondaryText)
                         .padding(.top, 8)
                 }
             }
             .padding(.horizontal, isCompact ? 18 : 32)
-            .padding(.top, isCompact ? 14 : 42)
-            .padding(.bottom, isCompact ? 176 : 124)
+#if os(iOS)
+            .padding(.top, isCompact ? 0 : 12)
+            .padding(.bottom, 28)
+#else
+            .padding(.top, 36)
+            .padding(.bottom, 124)
+#endif
+        }
+        .onScrollGeometryChange(for: CGFloat.self) { geo in
+            -(geo.contentOffset.y + geo.contentInsets.top)
+        } action: { _, y in
+            scrollOffset = y
+        }
+        .background(alignment: .top) {
+            ImmersiveFullBleedBackdrop(
+                scrollOffset: scrollOffset,
+                heroHeight: heroHeight,
+                pageBackground: palette.background,
+                softBlur: !isCompact,
+                fadeStart: isCompact ? 0.48 : 0.25
+            ) {
+                SoftenedCoverHeroImage(
+                    url: coverURL,
+                    seed: resolvedSummary.name,
+                    heroHeight: heroHeight,
+                    isWide: !isCompact
+                )
+            }
+#if os(iOS)
+            .ignoresSafeArea(edges: isCompact ? .top : [])
+#endif
+        }
+        .background {
+            palette.background.ignoresSafeArea()
+        }
+        .environment(\.coverPagePalette, palette)
+        .environment(\.colorScheme, palette.colorScheme)
+#if os(iOS)
+        .ignoresSafeArea(edges: isCompact ? .top : [])
+        .scrollEdgeEffectHidden(true, for: .top)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbarColorScheme(palette.colorScheme, for: .navigationBar)
+        .toolbarColorScheme(palette.colorScheme, for: .tabBar)
+#endif
+        .task(id: coverURL) {
+            guard !coverURL.isEmpty else {
+                extractedBackdrop = nil
+                return
+            }
+            if let cached = ArtworkStore.shared.cachedDominantColor(forURL: coverURL) {
+                extractedBackdrop = cached
+                return
+            }
+            if let color = await ArtworkStore.shared.dominantColor(forURL: coverURL), !Task.isCancelled {
+                withAnimation(.easeOut(duration: 0.28)) {
+                    extractedBackdrop = color
+                }
+            }
         }
         .onAppear {
             model.loadRemotePlaylistIfNeeded(summary)
         }
     }
 
-    private func headerText(_ item: RemotePlaylistSummary, trackCount: Int, totalDuration: Int, centered: Bool) -> some View {
+    private func headerText(
+        _ item: RemotePlaylistSummary,
+        trackCount: Int,
+        totalDuration: Int,
+        centered: Bool,
+        palette: CoverPagePalette
+    ) -> some View {
         VStack(alignment: centered ? .center : .leading, spacing: 6) {
             Text("播放列表")
                 .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(Color.auraAccentSoft)
+                .foregroundStyle(palette.secondaryText)
             Text(item.name)
-                .font(.system(size: isCompact ? 24 : 32, weight: .bold))
-                .foregroundStyle(Color.auraText)
+                .font(.system(size: isCompact ? 26 : 32, weight: .bold))
+                .foregroundStyle(palette.primaryText)
                 .multilineTextAlignment(centered ? .center : .leading)
                 .lineLimit(2)
             if !item.creator.isEmpty {
                 Text(item.creator)
                     .font(.aura(14, .medium))
-                    .foregroundStyle(Color.auraSecondary)
+                    .foregroundStyle(palette.secondaryText)
             }
             if !item.description.isEmpty {
                 Text(item.description)
                     .font(.aura(12.5))
-                    .foregroundStyle(Color.auraTertiary)
+                    .foregroundStyle(palette.secondaryText)
                     .multilineTextAlignment(centered ? .center : .leading)
                     .lineLimit(2)
             }
             Text(totalDuration > 0 ? "\(trackCount) 首歌曲 · \(Fmt.totalDuration(totalDuration))" : "\(trackCount) 首歌曲")
                 .font(.aura(12, .medium))
-                .foregroundStyle(Color.auraTertiary)
+                .foregroundStyle(palette.secondaryText)
                 .padding(.top, 2)
         }
     }

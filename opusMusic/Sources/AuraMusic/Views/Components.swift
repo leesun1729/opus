@@ -71,10 +71,13 @@ struct IconButton: View {
 /// Unified Apple Music 26 Favorite Star button used across track rows,
 /// home shelves, floating player bar, and Now Playing screen.
 struct FavoriteStarButton: View {
+    @Environment(\.coverPagePalette) private var coverPalette
+
     enum Style {
         case row
         case glassPill
         case darkCircle
+        case bareDark
     }
 
     let isFavorite: Bool
@@ -104,17 +107,23 @@ struct FavoriteStarButton: View {
         case .row: return 13
         case .glassPill: return 12.5
         case .darkCircle: return 14
+        case .bareDark: return 18
         }
     }
 
     private var foregroundColor: Color {
         switch style {
         case .row:
+            if let palette = coverPalette {
+                return isFavorite ? palette.primaryText : palette.iconColor
+            }
             return isFavorite ? Color.auraText : Color.auraSecondary.opacity(hovering ? 1.0 : 0.72)
         case .glassPill:
             return isFavorite ? Color.auraText : Color.auraText.opacity(hovering ? 0.96 : 0.68)
         case .darkCircle:
             return isFavorite ? Color.white : Color.white.opacity(hovering ? 1.0 : 0.84)
+        case .bareDark:
+            return isFavorite ? Color.white : Color.white.opacity(hovering ? 1.0 : 0.80)
         }
     }
 
@@ -130,6 +139,8 @@ struct FavoriteStarButton: View {
         case .darkCircle:
             Circle()
                 .fill(Color.white.opacity(hovering ? 0.24 : 0.16))
+        case .bareDark:
+            Color.clear
         }
     }
 }
