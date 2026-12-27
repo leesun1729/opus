@@ -221,7 +221,6 @@ struct RootView: View {
                 .strokeBorder(Color.auraStroke, lineWidth: 0.65)
                 .allowsHitTesting(false)
         )
-        .shadow(color: .black.opacity(0.18), radius: 16, y: 8)
     }
 
     private func compactTabButton(
@@ -571,7 +570,6 @@ struct WindowConfigurator: NSViewRepresentable {
         DispatchQueue.main.async {
             guard let window = view.window else { return }
             window.appearance = nil
-            window.acceptsMouseMovedEvents = true
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
             window.styleMask.insert(.fullSizeContentView)

@@ -73,7 +73,8 @@ struct SettingsView: View {
                 .foregroundStyle(Color.auraText.opacity(0.72))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
-                .auraGlassCapsule()
+                .background(Capsule(style: .continuous).fill(Color.auraSurface))
+                .overlay(Capsule(style: .continuous).strokeBorder(Color.auraStroke, lineWidth: 0.6))
                 .padding(.top, 6)
         }
     }
@@ -129,7 +130,7 @@ struct SettingsView: View {
                 }
             }
             .padding(18)
-            .auraGlass(cornerRadius: 22)
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.auraSurface))
             .auraHairline(cornerRadius: 22)
         }
     }
@@ -202,7 +203,7 @@ struct SettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
             .padding(18)
-            .auraGlass(cornerRadius: 22)
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.auraSurface))
             .auraHairline(cornerRadius: 22)
         }
     }
@@ -235,7 +236,7 @@ struct SettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
             .padding(18)
-            .auraGlass(cornerRadius: 22)
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.auraSurface))
             .auraHairline(cornerRadius: 22)
         }
     }
@@ -315,7 +316,7 @@ struct SettingsView: View {
                 SettingsVolumeRow(volume: volumeBinding, isEnglish: settings.isEnglish)
 #endif
             }
-            .auraGlass(cornerRadius: 22)
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.auraSurface))
             .auraHairline(cornerRadius: 22)
         }
     }
@@ -355,7 +356,7 @@ struct SettingsView: View {
                     isOn: boolBinding(\.lyricsTranslationEnabled)
                 )
             }
-            .auraGlass(cornerRadius: 22)
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.auraSurface))
             .auraHairline(cornerRadius: 22)
 
             if reduceMotion {
@@ -501,7 +502,7 @@ struct SettingsView: View {
                 }
             }
             .padding(20)
-            .auraGlass(cornerRadius: 22)
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.auraSurface))
             .auraHairline(cornerRadius: 22)
         }
     }

@@ -255,13 +255,14 @@ struct ArtistDetailView: View {
                     FillRemoteArtworkView(
                         url: info.coverUrl,
                         seed: info.name,
-                        maxPixel: 512
+                        maxPixel: 256
                     )
                     .frame(maxWidth: .infinity)
                     .frame(height: bannerHeight)
-                    .blur(radius: isCompact ? 8 : 26)
+                    .blur(radius: isCompact ? 8 : 24)
                     .scaleEffect(isCompact ? 1.04 : 1.12)
                     .clipped()
+                    .drawingGroup()
 
                     LinearGradient(
                         stops: [

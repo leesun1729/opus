@@ -1269,7 +1269,7 @@ private struct VinylSleeveHero: View {
     private func vinylAssembly(relSleeveRight: CGFloat) -> some View {
         ZStack {
             translucentVinylBase
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !shouldSpin)) { context in
+            TimelineView(.animation(paused: !shouldSpin)) { context in
                 let angle = currentAngle(at: context.date)
                 VinylRotatingOverlay(track: track, size: discSize)
                     .rotationEffect(.degrees(angle))
@@ -1594,7 +1594,7 @@ private struct BeatRippleBackground: View {
             let origin = UnitPoint(x: 0.5, y: centeredImmersive ? 0.50 : 0.41)
             let maxRadius = hypot(w * 0.54, h * 0.64)
 
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !shouldAnimate)) { _ in
+            TimelineView(.animation(paused: !shouldAnimate)) { _ in
                 let mediaTime = engine.clockSnapshot().time
                 let stops = Self.buildWaveStops(time: mediaTime, analysis: analysis, fallbackWaveform: waveform, fallbackDuration: trackDuration)
                 ZStack {
@@ -1616,7 +1616,7 @@ private struct BeatRippleBackground: View {
     }
 
     private static func buildWaveStops(time: Double, analysis: BeatAnalysis?, fallbackWaveform: [Float], fallbackDuration: Double) -> WaveStopSet {
-        let sampleCount = 44
+        let sampleCount = 36
         let maxAge: Double = 3.2
         let t = max(0, time)
         let liveEnergy: Double = {

@@ -79,7 +79,13 @@ struct ArtworkView: View {
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        .shadow(color: shadow ? Color.black.opacity(0.45) : .clear, radius: shadow ? size * 0.12 : 0, x: 0, y: shadow ? size * 0.06 : 0)
+        .background {
+            if shadow {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(Color.auraSurface)
+                    .shadow(color: Color.black.opacity(0.28), radius: min(14, size * 0.09), x: 0, y: min(7, size * 0.045))
+            }
+        }
         .task(id: taskKey) {
             guard let track else {
                 loadedImage = nil
@@ -151,12 +157,19 @@ struct RemoteCoverView: View {
         }
         .frame(width: size, height: size)
         .clipShape(isCircle ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)))
-        .shadow(
-            color: shadow ? Color.black.opacity(0.24) : .clear,
-            radius: shadow ? max(6, size * 0.08) : 0,
-            x: 0,
-            y: shadow ? max(3, size * 0.04) : 0
-        )
+        .background {
+            if shadow {
+                if isCircle {
+                    Circle()
+                        .fill(Color.auraSurface)
+                        .shadow(color: Color.black.opacity(0.22), radius: min(12, max(6, size * 0.07)), x: 0, y: min(6, max(3, size * 0.035)))
+                } else {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(Color.auraSurface)
+                        .shadow(color: Color.black.opacity(0.22), radius: min(12, max(6, size * 0.07)), x: 0, y: min(6, max(3, size * 0.035)))
+                }
+            }
+        }
         .task(id: taskKey) {
             guard !normURL.isEmpty else {
                 loadedImage = nil
@@ -312,7 +325,11 @@ struct PlaylistArtwork: View {
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6))
-        .shadow(color: .black.opacity(0.35), radius: 16, x: 0, y: 8)
+        .background(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(Color.auraSurface)
+                .shadow(color: .black.opacity(0.24), radius: 12, x: 0, y: 6)
+        )
     }
 
     @ViewBuilder

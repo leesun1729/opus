@@ -40,7 +40,7 @@ struct HomeView: View {
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 28) {
+            LazyVStack(alignment: .leading, spacing: 28) {
                 header
                 if model.isBootstrapping && model.library.playlists.isEmpty && model.discovery.recommendedSongs.isEmpty {
                     loadingSkeleton
@@ -115,7 +115,7 @@ struct HomeView: View {
         let featuredTrack = model.favorites.first ?? recommendedShelfTracks.first
 
         return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 16) {
+            LazyHStack(spacing: 16) {
                 // 1. 每日推荐 / Daily Mix
                 EditorialHeroCard(
                     eyebrow: model.accounts.loggedInCount > 0 ? settings.t("为你定制", "Made for You") : settings.t("精选推荐", "Top Picks"),

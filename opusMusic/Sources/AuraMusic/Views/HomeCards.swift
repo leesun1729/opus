@@ -13,8 +13,6 @@ struct EditorialHeroCard<Background: View>: View {
     let action: () -> Void
     @ViewBuilder let background: () -> Background
 
-    @AuraState private var hovering = false
-
     var body: some View {
         Button(action: action) {
             ZStack(alignment: .bottomLeading) {
@@ -89,13 +87,14 @@ struct EditorialHeroCard<Background: View>: View {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6)
             )
-            .shadow(color: Color.black.opacity(hovering ? 0.26 : 0.16), radius: hovering ? 20 : 14, x: 0, y: hovering ? 12 : 8)
-            .scaleEffect(hovering ? 1.018 : 1.0)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(Color.auraSurface)
+                    .shadow(color: Color.black.opacity(0.18), radius: 12, x: 0, y: 6)
+            )
             .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .animation(.spring(response: 0.28, dampingFraction: 0.8), value: hovering)
     }
 }
 
@@ -130,6 +129,7 @@ struct DailyMixHeroBackground: View {
                 .blur(radius: 16)
                 .offset(x: 34, y: 74)
         }
+        .drawingGroup()
     }
 }
 
@@ -159,6 +159,7 @@ struct RoamingHeroBackground: View {
                 .blur(radius: 14)
                 .offset(x: 18, y: 42)
         }
+        .drawingGroup()
     }
 }
 
@@ -181,6 +182,7 @@ struct RadarHeroBackground: View {
                     .offset(x: 24, y: -48)
             }
         }
+        .drawingGroup()
     }
 }
 
@@ -348,7 +350,6 @@ struct CompactShelfTrackRow: View {
             }
         }
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.14), value: hovering)
     }
 }
 
@@ -358,8 +359,6 @@ struct RemotePlaylistCard: View {
     @Environment(AppModel.self) private var model
     let summary: RemotePlaylistSummary
     var cardSize: CGFloat = 166
-
-    @AuraState private var hovering = false
 
     var body: some View {
         Button {
@@ -374,7 +373,6 @@ struct RemotePlaylistCard: View {
                     shadow: true
                 )
                 .frame(width: cardSize, height: cardSize)
-                .scaleEffect(hovering ? 1.02 : 1.0)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(summary.name)
@@ -392,8 +390,6 @@ struct RemotePlaylistCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.16), value: hovering)
     }
 }
 
@@ -454,7 +450,6 @@ struct TrackCard: View {
         }
         .frame(width: cardSize, alignment: .leading)
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.16), value: hovering)
         .contextMenu {
             Button {
                 model.playNext(track)
@@ -523,7 +518,6 @@ struct PlaylistCard: View {
                 .scaleEffect(hovering ? 1 : 0.86)
             }
             .frame(width: cardSize, height: cardSize)
-            .scaleEffect(hovering ? 1.02 : 1)
             .contentShape(Rectangle())
             .onTapGesture {
                 model.navigate(to: .playlist(playlist.id))
@@ -541,7 +535,6 @@ struct PlaylistCard: View {
         }
         .frame(width: cardSize, alignment: .leading)
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.16), value: hovering)
         .contextMenu {
             Button {
                 model.playPlaylist(playlist)

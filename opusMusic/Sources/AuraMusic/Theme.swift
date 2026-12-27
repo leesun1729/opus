@@ -130,7 +130,7 @@ struct ArtworkBackdrop: View {
             Color(red: 0.06, green: 0.055, blue: 0.08)
 
             if let image {
-                TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !shouldAnimate)) { context in
+                TimelineView(.animation(paused: !shouldAnimate)) { context in
                     let t = shouldAnimate ? context.date.timeIntervalSinceReferenceDate : 0.0
                     let driftA = sin(t * 0.14) * 52
                     let driftB = cos(t * 0.11) * 44
@@ -182,6 +182,7 @@ struct ArtworkBackdrop: View {
                             }
                             .clipped()
                     }
+                    .drawingGroup()
                 }
 
                 // Contrast-preserving atmospheric scrim ensuring pure-white controls

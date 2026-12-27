@@ -252,7 +252,6 @@ private struct QueueRow: View {
                 Label(settings.t("从队列移除", "Remove from Queue"), systemImage: "minus.circle")
             }
         }
-        .animation(.easeOut(duration: 0.14), value: hovering)
     }
 }
 
@@ -269,7 +268,6 @@ private struct QueueGlassChrome: ViewModifier {
                         .strokeBorder(Color.auraStroke, lineWidth: 0.7)
                         .allowsHitTesting(false)
                 )
-                .shadow(color: .black.opacity(0.32), radius: 26, x: 0, y: 14)
         } else {
             content
         }

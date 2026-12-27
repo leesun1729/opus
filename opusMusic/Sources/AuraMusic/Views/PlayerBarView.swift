@@ -170,7 +170,6 @@ struct PlayerBarView: View {
                 .strokeBorder(Color.auraStroke, lineWidth: 0.65)
                 .allowsHitTesting(false)
         )
-        .shadow(color: .black.opacity(0.18), radius: 20, x: 0, y: 10)
         .frame(maxWidth: 860)
     }
 
@@ -423,6 +422,5 @@ struct CompactPlayerBarView: View {
                 .strokeBorder(Color.auraStroke, lineWidth: 0.65)
                 .allowsHitTesting(false)
         )
-        .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
     }
 }

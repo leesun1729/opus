@@ -90,15 +90,12 @@ struct FavoriteStarButton: View {
             Image(systemName: isFavorite ? "star.fill" : "star")
                 .font(.system(size: iconSize, weight: .semibold))
                 .foregroundStyle(foregroundColor)
-                .symbolEffect(.bounce, value: isFavorite)
                 .frame(width: size, height: size)
                 .background(backgroundShape)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.14), value: hovering)
-        .animation(.spring(response: 0.24, dampingFraction: 0.72), value: isFavorite)
+        .modifier(OptionalHoverModifier(enabled: style != .row, hovering: $hovering))
         .help(helpText)
     }
 
@@ -133,6 +130,19 @@ struct FavoriteStarButton: View {
         case .darkCircle:
             Circle()
                 .fill(Color.white.opacity(hovering ? 0.24 : 0.16))
+        }
+    }
+}
+
+private struct OptionalHoverModifier: ViewModifier {
+    let enabled: Bool
+    @Binding var hovering: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.onHover { hovering = $0 }
+        } else {
+            content
         }
     }
 }

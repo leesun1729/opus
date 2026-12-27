@@ -356,7 +356,7 @@ struct AccountSheet: View {
             }
         }
         .padding(20)
-        .auraGlass(cornerRadius: 20)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.auraSurface))
         .auraHairline(cornerRadius: 20)
     }
 
@@ -397,7 +397,7 @@ struct AccountSheet: View {
             }
         }
         .padding(20)
-        .auraGlass(cornerRadius: 20)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.auraSurface))
         .auraHairline(cornerRadius: 20)
     }
 

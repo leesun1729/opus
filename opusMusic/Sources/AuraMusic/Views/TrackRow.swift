@@ -94,7 +94,6 @@ struct TrackRow: View {
         .contentShape(Rectangle())
         .onTapGesture { primaryAction() }
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.14), value: hovering)
         .contextMenu { contextMenuItems }
     }
 
