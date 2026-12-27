@@ -89,7 +89,8 @@ struct AccountSheet: View {
     }
 
     private var syncedPlaylistsForPlatform: [RemotePlaylistSummary] {
-        selectedPlatform == .netease ? model.discovery.neteasePlaylists : model.discovery.kugouPlaylists
+        let source = selectedPlatform == .netease ? "netease" : "kugou"
+        return model.orderedSyncedCloudPlaylists.filter { $0.source == source }
     }
 
     var body: some View {
@@ -298,6 +299,20 @@ struct AccountSheet: View {
                     Label("退出登录", systemImage: "rectangle.portrait.and.arrow.right")
                 }
                 .buttonStyle(AccentPillButtonStyle(prominent: false))
+            }
+
+            if !model.settings.hiddenRemotePlaylistKeys.isEmpty {
+                Button {
+                    model.restoreHiddenRemotePlaylists()
+                } label: {
+                    Label(
+                        "恢复已隐藏的云端歌单（\(model.settings.hiddenRemotePlaylistKeys.count)）",
+                        systemImage: "arrow.uturn.backward.circle"
+                    )
+                    .font(.aura(12.5, .medium))
+                    .foregroundStyle(Color.auraAccentSoft)
+                }
+                .buttonStyle(.plain)
             }
 
             if !syncedPlaylistsForPlatform.isEmpty {

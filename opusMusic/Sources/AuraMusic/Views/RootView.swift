@@ -6,6 +6,7 @@ import SwiftUI
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(AppSettings.self) private var settings
+    @Environment(\.colorScheme) private var colorScheme
 #if os(macOS)
     @Environment(\.openWindow) private var openWindow
 #elseif os(iOS)
@@ -13,6 +14,7 @@ struct RootView: View {
 #endif
     @Namespace private var artworkNamespace
     @AuraState private var keyMonitor: Any?
+    @AuraState private var activeDetailBackdrop: ActiveDetailBackdrop? = nil
 
     private var isCompactMobile: Bool {
 #if os(iOS)
@@ -34,7 +36,7 @@ struct RootView: View {
     // MARK: - iOS / iPadOS 26 Native Liquid Glass Shell
 
     private var syncedCloudPlaylists: [RemotePlaylistSummary] {
-        model.discovery.neteasePlaylists + model.discovery.kugouPlaylists
+        model.orderedSyncedCloudPlaylists
     }
 
     private var tabSelectionBinding: Binding<AppModel.MobileTab> {
@@ -85,14 +87,6 @@ struct RootView: View {
         }
         .onChange(of: settings.appearanceMode) { _, _ in settings.applyAppearanceNow() }
         .onAppear { settings.applyAppearanceNow() }
-        .fullScreenCover(isPresented: Binding(
-            get: { model.isNowPlayingPresented },
-            set: { model.isNowPlayingPresented = $0 }
-        )) {
-            NowPlayingView(artworkNamespace: artworkNamespace)
-                .environment(model)
-                .environment(settings)
-        }
         .sheet(isPresented: Binding(
             get: { model.isSettingsSheetPresented },
             set: { model.isSettingsSheetPresented = $0 }
@@ -190,6 +184,16 @@ struct RootView: View {
         .tabBarMinimizeBehavior(.onScrollDown)
         .tabViewBottomAccessory {
             IOSMiniPlayerAccessory()
+        }
+        .sheet(isPresented: Binding(
+            get: { model.isNowPlayingPresented },
+            set: { model.isNowPlayingPresented = $0 }
+        )) {
+            NowPlayingView(artworkNamespace: artworkNamespace)
+                .environment(model)
+                .environment(settings)
+                .presentationDragIndicator(.hidden)
+                .presentationBackground(Color(red: 0.06, green: 0.055, blue: 0.08))
         }
     }
 
@@ -308,13 +312,27 @@ struct RootView: View {
         .tabViewBottomAccessory {
             IOSMiniPlayerAccessory()
         }
+        .fullScreenCover(isPresented: Binding(
+            get: { model.isNowPlayingPresented },
+            set: { model.isNowPlayingPresented = $0 }
+        )) {
+            NowPlayingView(artworkNamespace: artworkNamespace)
+                .environment(model)
+                .environment(settings)
+        }
     }
 #endif
 
 #if os(macOS)
     private var macDesktopShell: some View {
         ZStack(alignment: .topLeading) {
-            AmbientBackground(accent: accentColor)
+            if let active = activeDetailBackdrop {
+                AmbientCoverBackdropLayer(backdrop: active, heroHeight: 420)
+                    .ignoresSafeArea()
+                    .transition(.opacity)
+            } else {
+                AmbientBackground(accent: accentColor)
+            }
 
             HStack(spacing: 0) {
                 SidebarView()
@@ -323,6 +341,7 @@ struct RootView: View {
                 mainArea
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .environment(\.colorScheme, activeDetailBackdrop?.color.colorScheme ?? colorScheme)
             .allowsHitTesting(!model.isNowPlayingPresented)
             .accessibilityHidden(model.isNowPlayingPresented)
 
@@ -349,6 +368,23 @@ struct RootView: View {
             }
         }))
         .onChange(of: settings.appearanceMode) { _, _ in settings.applyAppearanceNow() }
+        .onPreferenceChange(ActiveDetailBackdropKey.self) { next in
+            if next != activeDetailBackdrop {
+                withAnimation(.easeInOut(duration: 0.30)) {
+                    activeDetailBackdrop = next
+                }
+            }
+        }
+        .onChange(of: model.destination) { _, dest in
+            switch dest {
+            case .home, .search, .recentlyAdded, .artists, .albums, .songs, .allPlaylists, .settings:
+                withAnimation(.easeInOut(duration: 0.25)) {
+                    activeDetailBackdrop = nil
+                }
+            default:
+                break
+            }
+        }
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .sheet(isPresented: Binding(get: { model.isImportPresented }, set: { model.isImportPresented = $0 })) {
             ImportPlaylistSheet()
@@ -509,9 +545,10 @@ private struct CompactLibraryHubView: View {
 
     @AuraState private var isNewPlaylistPrompt = false
     @AuraState private var newPlaylistName = ""
+    @AuraState private var isOrderSheetPresented = false
 
     private var cloudPlaylists: [RemotePlaylistSummary] {
-        model.discovery.neteasePlaylists + model.discovery.kugouPlaylists
+        model.orderedSyncedCloudPlaylists
     }
 
     var body: some View {
@@ -567,6 +604,16 @@ private struct CompactLibraryHubView: View {
                             .font(.system(size: 20, weight: .bold))
                             .foregroundStyle(Color.auraText)
                         Spacer()
+                        if cloudPlaylists.count > 1 {
+                            Button {
+                                isOrderSheetPresented = true
+                            } label: {
+                                Label(settings.t("排序", "Reorder"), systemImage: "arrow.up.arrow.down")
+                                    .font(.aura(12.5, .semibold))
+                                    .foregroundStyle(Color.auraAccentSoft)
+                            }
+                            .buttonStyle(.plain)
+                        }
                         Button {
                             model.isImportPresented = true
                         } label: {
@@ -637,6 +684,11 @@ private struct CompactLibraryHubView: View {
             }
         } message: {
             Text("给你的新歌单起个名字")
+        }
+        .sheet(isPresented: $isOrderSheetPresented) {
+            SyncedPlaylistOrderSheet()
+                .environment(model)
+                .environment(settings)
         }
     }
 

@@ -92,7 +92,7 @@ struct RecentlyAddedView: View {
     }
 
     private var syncedCloudPlaylists: [RemotePlaylistSummary] {
-        model.discovery.neteasePlaylists + model.discovery.kugouPlaylists
+        model.orderedSyncedCloudPlaylists
     }
 
     var body: some View {
@@ -323,9 +323,14 @@ struct ArtistDetailView: View {
         let info = artistSummary
         let theme = resolvedTheme
         let palette = CoverPagePalette(backdrop: theme, forceDark: true)
-        let heroHeight: CGFloat = isCompact ? 480 : 420
+        let heroHeight: CGFloat = 420
         let upward = max(0, -scrollOffset)
         let shadeFactor = max(0.62, 1.0 - Double(upward) / 900.0)
+        let activeBackdrop = ActiveDetailBackdrop(
+            color: theme,
+            preset: .cover(url: normalizedCoverURL, seed: info.name),
+            dimFactor: shadeFactor
+        )
 
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 22) {
@@ -334,10 +339,19 @@ struct ArtistDetailView: View {
 
                 if isCompact {
                     VStack(spacing: 14) {
-                        Color.clear.frame(height: 300)
+                        RemoteCoverView(
+                            url: info.coverUrl,
+                            seed: info.name,
+                            size: 196,
+                            isCircle: true,
+                            shadow: true,
+                            placeholderSymbol: "music.mic"
+                        )
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.28), lineWidth: 1.5))
+
                         VStack(spacing: 4) {
                             Text(info.name)
-                                .font(.system(size: 34, weight: .bold))
+                                .font(.system(size: 32, weight: .bold))
                                 .foregroundStyle(Color.white)
                                 .multilineTextAlignment(.center)
                                 .lineLimit(2)
@@ -401,18 +415,16 @@ struct ArtistDetailView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.horizontal, 20)
                 } else {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Color.clear.frame(height: 150)
-                        HStack(alignment: .bottom, spacing: 24) {
-                            RemoteCoverView(
-                                url: info.coverUrl,
-                                seed: info.name,
-                                size: 144,
-                                isCircle: true,
-                                shadow: true,
-                                placeholderSymbol: "music.mic"
-                            )
-                            .overlay(Circle().strokeBorder(Color.white.opacity(0.32), lineWidth: 1.5))
+                    HStack(alignment: .bottom, spacing: 24) {
+                        RemoteCoverView(
+                            url: info.coverUrl,
+                            seed: info.name,
+                            size: 164,
+                            isCircle: true,
+                            shadow: true,
+                            placeholderSymbol: "music.mic"
+                        )
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.32), lineWidth: 1.5))
 
                             VStack(alignment: .leading, spacing: 10) {
                                 Text("ARTIST")
@@ -461,8 +473,8 @@ struct ArtistDetailView: View {
                                 .padding(.top, 4)
                             }
                             Spacer(minLength: 0)
-                        }
                     }
+                    .padding(.top, 10)
                     .padding(.horizontal, 32)
                 }
 
@@ -497,8 +509,8 @@ struct ArtistDetailView: View {
                         )
                     } else {
                         LazyVStack(spacing: 2) {
-                            ForEach(info.tracks.indices, id: \.self) { index in
-                                TrackRow(track: info.tracks[index], context: info.tracks)
+                            ForEach(Array(info.tracks.enumerated()), id: \.offset) { _, track in
+                                TrackRow(track: track, context: info.tracks)
                             }
                         }
                     }
@@ -524,7 +536,7 @@ struct ArtistDetailView: View {
                 }
             }
 #if os(iOS)
-            .padding(.top, isCompact ? 0 : 12)
+            .padding(.top, isCompact ? 12 : 12)
             .padding(.bottom, 28)
 #else
             .padding(.top, 36)
@@ -536,38 +548,24 @@ struct ArtistDetailView: View {
         } action: { _, y in
             scrollOffset = y
         }
-        .background(alignment: .top) {
-            ImmersiveFullBleedBackdrop(
-                scrollOffset: scrollOffset,
-                heroHeight: heroHeight,
-                pageBackground: theme.dimmed(by: shadeFactor),
-                softBlur: !isCompact,
-                fadeStart: isCompact ? 0.34 : 0.25
-            ) {
-                SoftenedCoverHeroImage(
-                    url: normalizedCoverURL,
-                    seed: info.name,
-                    heroHeight: heroHeight,
-                    isWide: !isCompact
-                )
-            }
 #if os(iOS)
-            .ignoresSafeArea(edges: .top)
-#endif
-        }
         .background {
-            theme.dimmed(by: shadeFactor).ignoresSafeArea()
+            AmbientCoverBackdropLayer(
+                backdrop: activeBackdrop,
+                heroHeight: heroHeight,
+                scrollOffset: scrollOffset
+            )
+            .ignoresSafeArea()
         }
-        .environment(\.coverPagePalette, palette)
-        .environment(\.colorScheme, .dark)
-#if os(iOS)
-        .ignoresSafeArea(edges: .top)
-        .scrollEdgeEffectHidden(true, for: .top)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .tabBar)
+#else
+        .preference(key: ActiveDetailBackdropKey.self, value: activeBackdrop)
 #endif
+        .environment(\.coverPagePalette, palette)
+        .environment(\.colorScheme, .dark)
         .task(id: normalizedCoverURL) {
             let url = normalizedCoverURL
             guard !url.isEmpty else {
@@ -711,23 +709,14 @@ struct AlbumDetailView: View {
                 emptyMessage: "尝试在搜索页搜索该专辑获取更多歌曲。",
                 backdropCoverURL: tracks.first?.normalizedCoverUrl,
                 backdropTrack: tracks.first,
-                fullBleedArt: {
-                    AnyView(
-                        SoftenedCoverHeroImage(
-                            url: tracks.first?.normalizedCoverUrl ?? "",
-                            seed: albumName,
-                            heroHeight: 460
-                        )
-                    )
-                },
                 onPlay: { model.playContext(tracks, startingAt: 0) },
                 onShuffle: { model.shufflePlay(tracks) }
             ) {
                 RemoteCoverView(
                     url: tracks.first?.normalizedCoverUrl ?? "",
                     seed: albumName,
-                    size: 184,
-                    cornerRadius: 14,
+                    size: 212,
+                    cornerRadius: 16,
                     shadow: true
                 )
             }
@@ -840,8 +829,8 @@ struct AllSongsView: View {
                     )
                 } else {
                     LazyVStack(spacing: 2) {
-                        ForEach(tracks.indices, id: \.self) { index in
-                            TrackRow(track: tracks[index], context: tracks)
+                        ForEach(Array(tracks.enumerated()), id: \.offset) { _, track in
+                            TrackRow(track: track, context: tracks)
                         }
                     }
                 }
@@ -866,6 +855,7 @@ struct AllSongsView: View {
 
 struct AllPlaylistsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(AppSettings.self) private var settings
 #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 #endif
@@ -878,11 +868,13 @@ struct AllPlaylistsView: View {
 #endif
     }
 
+    @AuraState private var isOrderSheetPresented = false
+
     var body: some View {
         let columns = isCompact
             ? [GridItem(.flexible(), spacing: 14, alignment: .top), GridItem(.flexible(), spacing: 14, alignment: .top)]
             : [GridItem(.adaptive(minimum: 162, maximum: 192), spacing: 20, alignment: .top)]
-        let cloud = model.discovery.neteasePlaylists + model.discovery.kugouPlaylists
+        let cloud = model.orderedSyncedCloudPlaylists
 
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 26) {
@@ -917,9 +909,22 @@ struct AllPlaylistsView: View {
 
                 if !cloud.isEmpty {
                     VStack(alignment: .leading, spacing: 14) {
-                        Text("云端同步歌单")
-                            .font(.system(size: 19, weight: .bold))
-                            .foregroundStyle(Color.auraText)
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("云端同步歌单")
+                                .font(.system(size: 19, weight: .bold))
+                                .foregroundStyle(Color.auraText)
+                            Spacer()
+                            if cloud.count > 1 {
+                                Button {
+                                    isOrderSheetPresented = true
+                                } label: {
+                                    Label(settings.t("排序", "Reorder"), systemImage: "arrow.up.arrow.down")
+                                        .font(.aura(12.5, .semibold))
+                                        .foregroundStyle(Color.auraAccentSoft)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
                         LazyVGrid(columns: columns, alignment: .leading, spacing: 22) {
                             ForEach(cloud) { summary in
                                 RemotePlaylistCard(summary: summary, cardSize: isCompact ? 160 : 170)
@@ -961,6 +966,155 @@ struct AllPlaylistsView: View {
             }
         }
 #endif
+        .sheet(isPresented: $isOrderSheetPresented) {
+            SyncedPlaylistOrderSheet()
+                .environment(model)
+                .environment(settings)
+        }
+    }
+}
+
+struct SyncedPlaylistOrderSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(AppSettings.self) private var settings
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let playlists = model.orderedSyncedCloudPlaylists
+#if os(iOS)
+        NavigationStack {
+            orderList(playlists)
+                .environment(\.editMode, .constant(.active))
+                .navigationTitle(settings.t("自定义歌单排序", "Reorder Cloud Playlists"))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(settings.t("恢复默认", "Reset")) {
+                            withAnimation(.easeInOut(duration: 0.22)) {
+                                model.resetSyncedCloudPlaylistOrder()
+                            }
+                        }
+                        .disabled(!model.hasCustomSyncedCloudPlaylistOrder)
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(settings.t("完成", "Done")) {
+                            dismiss()
+                        }
+                        .fontWeight(.semibold)
+                    }
+                }
+        }
+#else
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Text(settings.t("自定义歌单排序", "Reorder Cloud Playlists"))
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(Color.auraText)
+                Spacer()
+                if model.hasCustomSyncedCloudPlaylistOrder {
+                    Button(settings.t("恢复默认", "Reset")) {
+                        withAnimation(.easeInOut(duration: 0.22)) {
+                            model.resetSyncedCloudPlaylistOrder()
+                        }
+                    }
+                    .buttonStyle(AccentPillButtonStyle(prominent: false))
+                }
+                Button(settings.t("完成", "Done")) {
+                    dismiss()
+                }
+                .buttonStyle(AccentPillButtonStyle(prominent: true))
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
+
+            HStack {
+                Text(settings.t("拖动歌单或点击右侧箭头调整顺序", "Drag playlists or use the arrows to reorder"))
+                    .font(.aura(12))
+                    .foregroundStyle(Color.auraSecondary)
+                Spacer()
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 10)
+
+            Divider()
+
+            orderList(playlists)
+                .listStyle(.inset)
+        }
+        .frame(minWidth: 440, idealWidth: 480, minHeight: 420, idealHeight: 520)
+        .background(Color.auraBgTop)
+#endif
+    }
+
+    @ViewBuilder
+    private func orderList(_ playlists: [RemotePlaylistSummary]) -> some View {
+        List {
+            ForEach(playlists) { summary in
+                HStack(spacing: 12) {
+                    RemoteCoverView(
+                        url: summary.normalizedCoverUrl,
+                        seed: summary.name,
+                        size: 40,
+                        cornerRadius: 8,
+                        placeholderSymbol: summary.isFavorites ? "star.fill" : "music.note.list"
+                    )
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(summary.name)
+                            .font(.aura(14, .semibold))
+                            .foregroundStyle(Color.auraText)
+                            .lineLimit(1)
+                        Text(summary.trackCount > 0 ? "\(summary.trackCount) 首" : (summary.creator.isEmpty ? settings.t("云端歌单", "Cloud Playlist") : summary.creator))
+                            .font(.aura(12))
+                            .foregroundStyle(Color.auraSecondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+#if os(macOS)
+                    HStack(spacing: 2) {
+                        Button {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                                model.pinSyncedCloudPlaylistToTop(summary)
+                            }
+                        } label: {
+                            Image(systemName: "arrow.up.to.line")
+                                .font(.system(size: 11.5, weight: .semibold))
+                        }
+                        .buttonStyle(HoverCircleButtonStyle(size: 26))
+                        .disabled(!model.canMoveSyncedCloudPlaylist(summary, offset: -1))
+                        .help(settings.t("置顶", "Move to Top"))
+
+                        Button {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                                model.moveSyncedCloudPlaylist(summary, offset: -1)
+                            }
+                        } label: {
+                            Image(systemName: "chevron.up")
+                                .font(.system(size: 11.5, weight: .semibold))
+                        }
+                        .buttonStyle(HoverCircleButtonStyle(size: 26))
+                        .disabled(!model.canMoveSyncedCloudPlaylist(summary, offset: -1))
+                        .help(settings.t("上移", "Move Up"))
+
+                        Button {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                                model.moveSyncedCloudPlaylist(summary, offset: 1)
+                            }
+                        } label: {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 11.5, weight: .semibold))
+                        }
+                        .buttonStyle(HoverCircleButtonStyle(size: 26))
+                        .disabled(!model.canMoveSyncedCloudPlaylist(summary, offset: 1))
+                        .help(settings.t("下移", "Move Down"))
+                    }
+#endif
+                }
+                .padding(.vertical, 4)
+            }
+            .onMove { offsets, destination in
+                model.moveSyncedCloudPlaylists(from: offsets, to: destination)
+            }
+        }
     }
 }
 
@@ -989,18 +1143,7 @@ struct DailyMixView: View {
             emptyTitle: settings.t("暂无每日推荐", "No Daily Picks Yet"),
             emptyMessage: settings.t("请检查网络连接或点击刷新重试。", "Check your connection and refresh."),
             presetBackdrop: .dailyMix,
-            fullBleedArt: {
-                AnyView(
-                    ZStack {
-                        DailyMixHeroBackground()
-                        Text(settings.t("每日推荐", "Daily Mix"))
-                            .font(.system(size: 46, weight: .heavy))
-                            .foregroundStyle(Color.white.opacity(0.92))
-                            .shadow(color: .black.opacity(0.18), radius: 14, y: 4)
-                            .offset(y: -44)
-                    }
-                )
-            },
+            backdropPreset: .dailyMix,
             onPlay: { model.playContext(songs, startingAt: 0) },
             onShuffle: { model.shufflePlay(songs) }
         ) {
@@ -1039,18 +1182,7 @@ struct RadarMixView: View {
             emptyTitle: settings.t("暂无雷达推荐", "No Radar Picks Yet"),
             emptyMessage: settings.t("登录网易云音乐账号后可获取专属私人漫游推荐。", "Sign in with NetEase to unlock your personal radio."),
             presetBackdrop: .radarMix,
-            fullBleedArt: {
-                AnyView(
-                    ZStack {
-                        RadarHeroBackground()
-                        Text(settings.t("私人雷达", "Radar"))
-                            .font(.system(size: 46, weight: .heavy))
-                            .foregroundStyle(Color.white.opacity(0.92))
-                            .shadow(color: .black.opacity(0.18), radius: 14, y: 4)
-                            .offset(y: -44)
-                    }
-                )
-            },
+            backdropPreset: .radarMix,
             onPlay: { model.playContext(songs, startingAt: 0) },
             onShuffle: { model.shufflePlay(songs) }
         ) {
@@ -1076,6 +1208,7 @@ struct RemotePlaylistDetailView: View {
 #endif
     @AuraState private var scrollOffset: CGFloat = 0
     @AuraState private var extractedBackdrop: CoverBackdropColor? = nil
+    @AuraState private var isDeletePresented = false
 
     private var isCompact: Bool {
 #if os(iOS)
@@ -1105,17 +1238,27 @@ struct RemotePlaylistDetailView: View {
             ?? ArtworkStore.shared.cachedDominantColor(forURL: coverURL)
             ?? CoverBackdropColor.fallback(seed: resolvedSummary.name)
         let palette = CoverPagePalette(backdrop: backdrop)
-        let heroHeight: CGFloat = isCompact ? 460 : 380
+        let activeBackdrop = ActiveDetailBackdrop(
+            color: backdrop,
+            preset: .cover(url: coverURL, seed: resolvedSummary.name)
+        )
+        let heroHeight: CGFloat = 420
 
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 20) {
                 DetailBackHeaderBar()
 
-                // Full-bleed cover spacer on compact iPhone; split cover header on wide iPad/macOS
+                // Crisp un-enlarged cover art over full-screen atmospheric backdrop
                 Group {
                     if isCompact {
-                        VStack(spacing: 6) {
-                            Color.clear.frame(height: 270)
+                        VStack(spacing: 14) {
+                            RemoteCoverView(
+                                url: coverURL,
+                                seed: resolvedSummary.name,
+                                size: 224,
+                                cornerRadius: 16,
+                                shadow: true
+                            )
                             headerText(
                                 resolvedSummary,
                                 trackCount: tracks.isEmpty ? resolvedSummary.trackCount : tracks.count,
@@ -1125,6 +1268,7 @@ struct RemotePlaylistDetailView: View {
                             )
                         }
                         .frame(maxWidth: .infinity)
+                        .padding(.top, 8)
                     } else {
                         HStack(alignment: .bottom, spacing: 26) {
                             RemoteCoverView(
@@ -1197,6 +1341,17 @@ struct RemotePlaylistDetailView: View {
                     }
                     .buttonStyle(HoverCircleButtonStyle(size: 36))
                     .help("重新加载歌单")
+
+                    if !isCompact && (summary.isUserOwned || model.isSyncedCloudPlaylist(summary)) {
+                        Button {
+                            isDeletePresented = true
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 13.5, weight: .semibold))
+                        }
+                        .buttonStyle(HoverCircleButtonStyle(size: 36))
+                        .help("移除云端歌单")
+                    }
                 }
 
                 Rectangle()
@@ -1230,8 +1385,8 @@ struct RemotePlaylistDetailView: View {
                     )
                 } else {
                     LazyVStack(spacing: 2) {
-                        ForEach(tracks.indices, id: \.self) { index in
-                            TrackRow(track: tracks[index], context: tracks)
+                        ForEach(Array(tracks.enumerated()), id: \.offset) { _, track in
+                            TrackRow(track: track, context: tracks)
                         }
                     }
                     Text("\(tracks.count) 首歌曲 · \(Fmt.totalDuration(total))")
@@ -1242,7 +1397,7 @@ struct RemotePlaylistDetailView: View {
             }
             .padding(.horizontal, isCompact ? 18 : 32)
 #if os(iOS)
-            .padding(.top, isCompact ? 0 : 12)
+            .padding(.top, 12)
             .padding(.bottom, 28)
 #else
             .padding(.top, 36)
@@ -1254,38 +1409,60 @@ struct RemotePlaylistDetailView: View {
         } action: { _, y in
             scrollOffset = y
         }
-        .background(alignment: .top) {
-            ImmersiveFullBleedBackdrop(
-                scrollOffset: scrollOffset,
-                heroHeight: heroHeight,
-                pageBackground: palette.background,
-                softBlur: !isCompact,
-                fadeStart: isCompact ? 0.48 : 0.25
-            ) {
-                SoftenedCoverHeroImage(
-                    url: coverURL,
-                    seed: resolvedSummary.name,
-                    heroHeight: heroHeight,
-                    isWide: !isCompact
-                )
-            }
 #if os(iOS)
-            .ignoresSafeArea(edges: isCompact ? .top : [])
-#endif
-        }
         .background {
-            palette.background.ignoresSafeArea()
+            AmbientCoverBackdropLayer(
+                backdrop: activeBackdrop,
+                heroHeight: heroHeight,
+                scrollOffset: scrollOffset
+            )
+            .ignoresSafeArea()
         }
-        .environment(\.coverPagePalette, palette)
-        .environment(\.colorScheme, palette.colorScheme)
-#if os(iOS)
-        .ignoresSafeArea(edges: isCompact ? .top : [])
-        .scrollEdgeEffectHidden(true, for: .top)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbarColorScheme(palette.colorScheme, for: .navigationBar)
         .toolbarColorScheme(palette.colorScheme, for: .tabBar)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    if !tracks.isEmpty {
+                        Button {
+                            model.saveRemotePlaylistToLibrary(resolvedSummary, tracks: tracks)
+                        } label: {
+                            Label("加入资料库", systemImage: "plus")
+                        }
+                    }
+                    Button {
+                        model.loadRemotePlaylistIfNeeded(summary, force: true)
+                    } label: {
+                        Label("重新加载歌单", systemImage: "arrow.clockwise")
+                    }
+                    if summary.isUserOwned || model.isSyncedCloudPlaylist(summary) {
+                        Divider()
+                        Button(role: .destructive) {
+                            isDeletePresented = true
+                        } label: {
+                            Label("移除歌单", systemImage: "trash")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                }
+            }
+        }
+#else
+        .preference(key: ActiveDetailBackdropKey.self, value: activeBackdrop)
 #endif
+        .environment(\.coverPagePalette, palette)
+        .environment(\.colorScheme, palette.colorScheme)
+        .alert("移除云端歌单", isPresented: $isDeletePresented) {
+            Button("取消", role: .cancel) {}
+            Button("移除", role: .destructive) {
+                model.removeRemotePlaylist(resolvedSummary)
+            }
+        } message: {
+            Text("将从 Opus 中移除「\(resolvedSummary.name)」，不会删除原平台歌单。")
+        }
         .task(id: coverURL) {
             guard !coverURL.isEmpty else {
                 extractedBackdrop = nil

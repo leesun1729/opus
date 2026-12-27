@@ -161,6 +161,9 @@ pub struct Playlist {
     /// Optional import summary (source count, dedup/missed breakdown) shown in UI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// Optional cloud/imported playlist cover image URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover_url: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]

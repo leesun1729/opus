@@ -28,8 +28,6 @@ struct NowPlayingView: View {
     @AuraState private var manualImmersiveActive = false
     @AuraState private var idleHideTask: Task<Void, Never>? = nil
     @AuraState private var activityMonitor: Any? = nil
-    @AuraState private var dragDismissOffset: CGFloat = 0
-    @AuraState private var isSwipeClosing = false
     @AuraState private var compactVinylMode = false
 
     private var track: Track? { model.currentTrack }
@@ -77,71 +75,64 @@ struct NowPlayingView: View {
         }()
         let playingNow = track.map { model.isPlaying($0) } ?? false
 
-        GeometryReader { geo in
-            let isWideDesktop = geo.size.width >= 820
-            ZStack {
-                ArtworkBackdrop(image: shownBackdrop, isPlaying: playingNow)
-                    .id(artworkKey)
+        ZStack {
+            ArtworkBackdrop(image: shownBackdrop, isPlaying: playingNow)
+                .id(artworkKey)
+                .transition(.opacity)
+                .allowsHitTesting(false)
+
+            if !model.showsLyrics && !model.isQueuePresented && settings.beatRipplesEnabled {
+                BeatRippleBackground(track: track, centeredImmersive: chromeHidden)
                     .transition(.opacity)
-                    .opacity(max(0.15, 1 - Double(dragDismissOffset) / 420.0))
                     .allowsHitTesting(false)
-
-                if !model.showsLyrics && !model.isQueuePresented && settings.beatRipplesEnabled {
-                    BeatRippleBackground(track: track, centeredImmersive: chromeHidden)
-                        .transition(.opacity)
-                        .allowsHitTesting(false)
-                }
-
-                // Main player canvas
-                VStack(spacing: 0) {
-                    if !isWideDesktop {
-                        compactTopGrabber
-                    }
-                    if let track {
-                        playerBody(track, backdrop: shownBackdrop, in: geo.size, isWideDesktop: isWideDesktop)
-                    } else {
-                        Spacer(minLength: 0)
-                    }
-                }
-                .padding(.top, isWideDesktop ? 52 : 0)
-
-                // macOS 26 / iPadOS 26 Apple Music floating Liquid Glass corner capsules
-                if isWideDesktop {
-                    desktopCornerCapsules
-                        .opacity(chromeHidden ? 0 : 1)
-                        .allowsHitTesting(!chromeHidden)
-                }
             }
-            .frame(width: geo.size.width, height: geo.size.height)
+
+            GeometryReader { geo in
+                let isWideDesktop = geo.size.width >= 820
+                ZStack {
+                    // Main player canvas
+                    VStack(spacing: 0) {
+                        if !isWideDesktop {
+                            compactTopGrabber
+                        }
+                        if let track {
+                            playerBody(track, backdrop: shownBackdrop, in: geo.size, isWideDesktop: isWideDesktop)
+                        } else {
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    .padding(.top, isWideDesktop ? 52 : 0)
+
+                    // macOS 26 / iPadOS 26 Apple Music floating Liquid Glass corner capsules
+                    if isWideDesktop {
+                        desktopCornerCapsules
+                            .opacity(chromeHidden ? 0 : 1)
+                            .allowsHitTesting(!chromeHidden)
+                    }
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
 #if os(iOS)
-            .contentShape(Rectangle())
-            .onTapGesture { handleBackgroundTap() }
-            .simultaneousGesture(swipeDismissGesture)
-            .overlay {
-                if chromeHidden {
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .onTapGesture { noteImmersiveActivity() }
+                .contentShape(Rectangle())
+                .onTapGesture { handleBackgroundTap() }
+                .overlay {
+                    if chromeHidden {
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .onTapGesture { noteImmersiveActivity() }
+                    }
                 }
-            }
 #endif
+            }
         }
         .environment(\.colorScheme, .dark)
-        .offset(y: max(0, dragDismissOffset))
         .animation(.easeInOut(duration: 0.45), value: artworkKey)
         .animation(.easeInOut(duration: 0.42), value: chromeHidden)
         .onAppear {
             syncImmersiveMonitoring()
         }
-        .onDisappear { stopImmersiveMonitoring() }
+        .onDisappear { stopImmersiveMonitoring(animated: false) }
         .onChange(of: canAutoHideChrome) { _, _ in syncImmersiveMonitoring() }
         .onChange(of: model.engine.isPlaying) { _, _ in syncImmersiveMonitoring() }
-        .onChange(of: model.isNowPlayingPresented) { _, presented in
-            if presented {
-                isSwipeClosing = false
-                dragDismissOffset = 0
-            }
-        }
         .task(id: artworkKey) {
             guard let track else {
                 backdropImage = nil
@@ -165,18 +156,14 @@ struct NowPlayingView: View {
     }
 
     private func close() {
-        guard !isSwipeClosing else { return }
-        isSwipeClosing = true
         idleHideTask?.cancel()
-        var tx = Transaction()
-        tx.disablesAnimations = true
-        withTransaction(tx) { dragDismissOffset = 0 }
+#if os(iOS)
+        model.isNowPlayingPresented = false
+#else
         withAnimation(.spring(response: 0.36, dampingFraction: 0.9)) {
             model.isNowPlayingPresented = false
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-            isSwipeClosing = false
-        }
+#endif
     }
 
     private func handleBackgroundTap() {
@@ -285,7 +272,7 @@ struct NowPlayingView: View {
         }
     }
 
-    private func stopImmersiveMonitoring() {
+    private func stopImmersiveMonitoring(animated: Bool = true) {
         idleHideTask?.cancel()
         idleHideTask = nil
 #if os(macOS)
@@ -295,7 +282,12 @@ struct NowPlayingView: View {
         }
 #endif
         if isImmersiveIdle || manualImmersiveActive {
-            withAnimation(.easeOut(duration: 0.22)) {
+            if animated {
+                withAnimation(.easeOut(duration: 0.22)) {
+                    isImmersiveIdle = false
+                    manualImmersiveActive = false
+                }
+            } else {
                 isImmersiveIdle = false
                 manualImmersiveActive = false
             }
@@ -464,41 +456,6 @@ struct NowPlayingView: View {
 
     // MARK: - iOS Compact Top Grabber
 
-    private var swipeDismissGesture: some Gesture {
-        DragGesture(minimumDistance: 12)
-            .onChanged { value in handleSwipeChanged(value.translation) }
-            .onEnded { value in handleSwipeEnded(value.translation, predictedHeight: value.predictedEndTranslation.height) }
-    }
-
-    private func handleSwipeChanged(_ t: CGSize) {
-        guard !isSwipeClosing, t.height > 6, t.height > abs(t.width) * 1.2 else { return }
-        dragDismissOffset = t.height
-    }
-
-    private func handleSwipeEnded(_ t: CGSize, predictedHeight: CGFloat) {
-        guard !isSwipeClosing else { return }
-        let isDownward = t.height > 8 && t.height > abs(t.width) * 1.1
-        if isDownward && (t.height > 110 || predictedHeight > 240) {
-            closeFromSwipe()
-        } else if dragDismissOffset > 0 {
-            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
-                dragDismissOffset = 0
-            }
-        }
-    }
-
-    private func closeFromSwipe() {
-#if os(iOS)
-        isSwipeClosing = true
-        idleHideTask?.cancel()
-        model.isNowPlayingPresented = false
-        dragDismissOffset = 0
-        isSwipeClosing = false
-#else
-        close()
-#endif
-    }
-
     private var compactTopGrabber: some View {
         VStack(spacing: 4) {
             Capsule(style: .continuous)
@@ -508,6 +465,7 @@ struct NowPlayingView: View {
         }
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
+        .onTapGesture { close() }
         .opacity(chromeHidden ? 0 : 1)
     }
 

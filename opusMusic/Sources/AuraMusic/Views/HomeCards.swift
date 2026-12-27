@@ -357,10 +357,14 @@ struct CompactShelfTrackRow: View {
 
 struct RemotePlaylistCard: View {
     @Environment(AppModel.self) private var model
+    @Environment(AppSettings.self) private var settings
     let summary: RemotePlaylistSummary
     var cardSize: CGFloat = 166
 
     var body: some View {
+        let isSyncedCloud = model.isSyncedCloudPlaylist(summary)
+        let canReorder = isSyncedCloud && model.orderedSyncedCloudPlaylists.count > 1
+
         Button {
             model.navigate(to: .remotePlaylist(summary))
         } label: {
@@ -390,6 +394,90 @@ struct RemotePlaylistCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .modifier(SyncedPlaylistCardDragModifier(enabled: canReorder, routeKey: summary.routeKey))
+        .contextMenu {
+            Button {
+                model.navigate(to: .remotePlaylist(summary))
+            } label: {
+                Label(settings.t("打开歌单", "Open Playlist"), systemImage: "music.note.list")
+            }
+            if canReorder {
+                Divider()
+                if model.canMoveSyncedCloudPlaylist(summary, offset: -1) {
+                    Button {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                            model.pinSyncedCloudPlaylistToTop(summary)
+                        }
+                    } label: {
+                        Label(settings.t("置顶", "Move to Top"), systemImage: "arrow.up.to.line")
+                    }
+                    Button {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                            model.moveSyncedCloudPlaylist(summary, offset: -1)
+                        }
+                    } label: {
+                        Label(settings.t("前移", "Move Earlier"), systemImage: "arrow.left")
+                    }
+                }
+                if model.canMoveSyncedCloudPlaylist(summary, offset: 1) {
+                    Button {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                            model.moveSyncedCloudPlaylist(summary, offset: 1)
+                        }
+                    } label: {
+                        Label(settings.t("后移", "Move Later"), systemImage: "arrow.right")
+                    }
+                }
+                if model.hasCustomSyncedCloudPlaylistOrder {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.22)) {
+                            model.resetSyncedCloudPlaylistOrder()
+                        }
+                    } label: {
+                        Label(settings.t("恢复默认排序", "Reset Order"), systemImage: "arrow.uturn.backward")
+                    }
+                }
+            }
+            if summary.isUserOwned || isSyncedCloud {
+                Divider()
+                Button(role: .destructive) {
+                    model.removeRemotePlaylist(summary)
+                } label: {
+                    Label(settings.t("移除歌单", "Remove Playlist"), systemImage: "trash")
+                }
+            }
+        }
+    }
+}
+
+private struct SyncedPlaylistCardDragModifier: ViewModifier {
+    @Environment(AppModel.self) private var model
+    let enabled: Bool
+    let routeKey: String
+    @AuraState private var isDropTargeted = false
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(Color.auraAccentSoft, lineWidth: isDropTargeted ? 2 : 0)
+                        .padding(-4)
+                        .allowsHitTesting(false)
+                )
+                .draggable(routeKey)
+                .dropDestination(for: String.self) { items, _ in
+                    guard let draggedKey = items.first, draggedKey != routeKey else { return false }
+                    return withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                        model.moveSyncedCloudPlaylist(fromKey: draggedKey, toKey: routeKey)
+                    }
+                } isTargeted: { targeted in
+                    isDropTargeted = targeted
+                }
+        } else {
+            content
+        }
     }
 }
 

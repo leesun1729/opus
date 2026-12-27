@@ -8,9 +8,11 @@ struct SidebarView: View {
     @AuraState private var isNewPlaylistPrompt = false
     @AuraState private var newPlaylistName = ""
     @AuraState private var pendingDelete: Playlist?
+    @AuraState private var pendingRemoteDelete: RemotePlaylistSummary?
+    @AuraState private var isOrderSheetPresented = false
 
     private var syncedCloudPlaylists: [RemotePlaylistSummary] {
-        model.discovery.neteasePlaylists + model.discovery.kugouPlaylists
+        model.orderedSyncedCloudPlaylists
     }
 
     var body: some View {
@@ -81,13 +83,27 @@ struct SidebarView: View {
                                 .font(.aura(11, .semibold))
                                 .foregroundStyle(Color.auraTertiary)
                             Spacer()
+                            if syncedCloudPlaylists.count > 1 {
+                                Button {
+                                    isOrderSheetPresented = true
+                                } label: {
+                                    Image(systemName: "arrow.up.arrow.down")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                }
+                                .buttonStyle(HoverCircleButtonStyle(size: 22))
+                                .help(settings.t("自定义排序", "Reorder Playlists"))
+                            }
                         }
                         .padding(.horizontal, 10)
                         .padding(.top, 8)
                         .padding(.bottom, 2)
 
                         ForEach(syncedCloudPlaylists) { summary in
-                            remotePlaylistRow(summary)
+                            RemoteSidebarPlaylistRow(
+                                summary: summary,
+                                isOrderSheetPresented: $isOrderSheetPresented,
+                                pendingRemoteDelete: $pendingRemoteDelete
+                            )
                         }
                     }
 
@@ -143,12 +159,38 @@ struct SidebarView: View {
                 "Delete \"\(pendingDelete?.name ?? "")\"? This cannot be undone."
             ))
         }
+        .alert(settings.t("移除云端歌单", "Remove Cloud Playlist"), isPresented: remoteDeleteAlertBinding) {
+            Button(settings.t("取消", "Cancel"), role: .cancel) { pendingRemoteDelete = nil }
+            Button(settings.t("移除", "Remove"), role: .destructive) {
+                if let target = pendingRemoteDelete {
+                    model.removeRemotePlaylist(target)
+                }
+                pendingRemoteDelete = nil
+            }
+        } message: {
+            Text(settings.t(
+                "将从 Opus 中移除「\(pendingRemoteDelete?.name ?? "")」，不会删除原平台歌单。",
+                "Remove \"\(pendingRemoteDelete?.name ?? "")\" from Opus? Your original platform playlist will not be deleted."
+            ))
+        }
+        .sheet(isPresented: $isOrderSheetPresented) {
+            SyncedPlaylistOrderSheet()
+                .environment(model)
+                .environment(settings)
+        }
     }
 
     private var deleteAlertBinding: Binding<Bool> {
         Binding(
             get: { pendingDelete != nil },
             set: { if !$0 { pendingDelete = nil } }
+        )
+    }
+
+    private var remoteDeleteAlertBinding: Binding<Bool> {
+        Binding(
+            get: { pendingRemoteDelete != nil },
+            set: { if !$0 { pendingRemoteDelete = nil } }
         )
     }
 
@@ -231,18 +273,29 @@ struct SidebarView: View {
         }
     }
 
-    private func remotePlaylistRow(_ summary: RemotePlaylistSummary) -> some View {
-        let selected: Bool = {
-            if case .remotePlaylist(let current) = model.destination {
-                return current.routeKey == summary.routeKey
-            }
-            return false
-        }()
-        return SidebarNavRow(selected: selected) {
+}
+
+private struct RemoteSidebarPlaylistRow: View {
+    @Environment(AppModel.self) private var model
+    @Environment(AppSettings.self) private var settings
+    let summary: RemotePlaylistSummary
+    @Binding var isOrderSheetPresented: Bool
+    @Binding var pendingRemoteDelete: RemotePlaylistSummary?
+    @AuraState private var isDropTargeted = false
+
+    private var selected: Bool {
+        if case .remotePlaylist(let current) = model.destination {
+            return current.routeKey == summary.routeKey
+        }
+        return false
+    }
+
+    var body: some View {
+        let canReorder = model.orderedSyncedCloudPlaylists.count > 1
+        SidebarNavRow(selected: selected) {
             model.navigate(to: .remotePlaylist(summary), recordHistory: false)
         } content: {
             HStack(spacing: 9) {
-                // Use the actual synced playlist artwork cover in the sidebar.
                 RemoteCoverView(
                     url: summary.normalizedCoverUrl,
                     seed: summary.name,
@@ -255,6 +308,75 @@ struct SidebarView: View {
                     .foregroundStyle(Color.auraText.opacity(selected ? 1 : 0.84))
                     .lineLimit(1)
                 Spacer(minLength: 0)
+            }
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.auraAccentSoft, lineWidth: isDropTargeted ? 1.5 : 0)
+                .allowsHitTesting(false)
+        )
+        .draggable(summary.routeKey)
+        .dropDestination(for: String.self) { items, _ in
+            guard let draggedKey = items.first, draggedKey != summary.routeKey else { return false }
+            return withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                model.moveSyncedCloudPlaylist(fromKey: draggedKey, toKey: summary.routeKey)
+            }
+        } isTargeted: { targeted in
+            isDropTargeted = targeted
+        }
+        .contextMenu {
+            Button {
+                model.navigate(to: .remotePlaylist(summary), recordHistory: false)
+            } label: {
+                Label(settings.t("打开歌单", "Open Playlist"), systemImage: "music.note.list")
+            }
+            if canReorder {
+                Divider()
+                if model.canMoveSyncedCloudPlaylist(summary, offset: -1) {
+                    Button {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                            model.pinSyncedCloudPlaylistToTop(summary)
+                        }
+                    } label: {
+                        Label(settings.t("置顶", "Move to Top"), systemImage: "arrow.up.to.line")
+                    }
+                    Button {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                            model.moveSyncedCloudPlaylist(summary, offset: -1)
+                        }
+                    } label: {
+                        Label(settings.t("上移", "Move Up"), systemImage: "arrow.up")
+                    }
+                }
+                if model.canMoveSyncedCloudPlaylist(summary, offset: 1) {
+                    Button {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                            model.moveSyncedCloudPlaylist(summary, offset: 1)
+                        }
+                    } label: {
+                        Label(settings.t("下移", "Move Down"), systemImage: "arrow.down")
+                    }
+                }
+                Button {
+                    isOrderSheetPresented = true
+                } label: {
+                    Label(settings.t("自定义排序…", "Reorder…"), systemImage: "arrow.up.arrow.down")
+                }
+                if model.hasCustomSyncedCloudPlaylistOrder {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.22)) {
+                            model.resetSyncedCloudPlaylistOrder()
+                        }
+                    } label: {
+                        Label(settings.t("恢复默认排序", "Reset Order"), systemImage: "arrow.uturn.backward")
+                    }
+                }
+            }
+            Divider()
+            Button(role: .destructive) {
+                pendingRemoteDelete = summary
+            } label: {
+                Label(settings.t("移除歌单", "Remove Playlist"), systemImage: "trash")
             }
         }
     }

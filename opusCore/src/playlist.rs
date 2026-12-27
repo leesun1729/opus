@@ -64,6 +64,7 @@ pub fn import_playlist(core: &Core, req: &ImportRequest) -> Result<ImportRespons
         tracks: outcome.tracks,
         created_at: now_millis(),
         note,
+        cover_url: outcome.cover_url,
     };
     let saved = core.library_add_playlist(playlist)?;
     Ok(ImportResponse {
@@ -79,6 +80,7 @@ struct Outcome {
     tracks: Vec<Track>,
     missed: Vec<String>,
     notice: Option<String>,
+    cover_url: Option<String>,
 }
 
 fn import_link(
@@ -118,6 +120,7 @@ fn import_link(
             tracks: fav.tracks,
             missed: Vec::new(),
             notice: Some(notice),
+            cover_url: None,
         });
     }
 
@@ -132,6 +135,7 @@ fn import_link(
             tracks: fav.tracks,
             missed: Vec::new(),
             notice: Some(notice),
+            cover_url: None,
         });
     }
 
@@ -145,6 +149,7 @@ fn import_link(
             tracks,
             missed: Vec::new(),
             notice: Some(notice),
+            cover_url: None,
         });
     }
 
@@ -283,12 +288,14 @@ fn import_external_playlist(
             Some(ext.name.trim().to_string())
         }
     });
+    let ext_cover = normalize_url(&ext.cover_url);
     Ok(Outcome {
         name,
         source: ext.platform.to_string(),
         tracks,
         missed,
         notice,
+        cover_url: (!ext_cover.is_empty()).then_some(ext_cover),
     })
 }
 
@@ -546,6 +553,7 @@ fn import_text(
         tracks,
         missed,
         notice: Some(parts.join("；")),
+        cover_url: None,
     })
 }
 
@@ -628,6 +636,7 @@ fn import_file(
             tracks,
             missed,
             notice,
+            cover_url: None,
         });
     }
 
@@ -664,6 +673,7 @@ fn import_file(
             tracks,
             missed,
             notice,
+            cover_url: None,
         });
     }
 
@@ -690,6 +700,7 @@ fn import_file(
         tracks,
         missed,
         notice,
+        cover_url: None,
     })
 }
 
@@ -903,6 +914,7 @@ pub fn curated_lx_playlist(core: &Core, queries: &[&str]) -> Option<Playlist> {
         tracks: picked,
         created_at: now_millis(),
         note: None,
+        cover_url: None,
     })
 }
 

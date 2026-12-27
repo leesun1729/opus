@@ -972,6 +972,10 @@ impl Core {
         self.inner.library.rename_playlist(id, name)
     }
 
+    pub fn library_set_playlist_cover(&self, id: &str, cover_url: &str) -> Result<Playlist, String> {
+        self.inner.library.set_playlist_cover(id, cover_url)
+    }
+
     pub fn library_add_tracks(&self, playlist_id: &str, tracks: Vec<Track>) -> Result<Playlist, String> {
         self.inner.library.add_tracks(playlist_id, tracks)
     }
@@ -1059,6 +1063,7 @@ impl Core {
                     tracks: picked,
                     created_at: now_millis(),
                     note: None,
+                    cover_url: None,
                 });
             }
         }
@@ -1478,6 +1483,15 @@ pub extern "C" fn aura_library_rename_playlist(core: *mut AuraCore, id: *const c
         let id = arg(id)?;
         let name = arg(name)?;
         c.library_rename_playlist(&id, &name)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn aura_library_set_playlist_cover(core: *mut AuraCore, id: *const c_char, cover_url: *const c_char) -> *mut c_char {
+    with_core(core, |c| {
+        let id = arg(id)?;
+        let cover_url = arg(cover_url)?;
+        c.library_set_playlist_cover(&id, &cover_url)
     })
 }
 

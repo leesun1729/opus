@@ -107,6 +107,7 @@ impl Library {
             tracks: Vec::new(),
             created_at: now_millis(),
             note: None,
+            cover_url: None,
         };
         guard.playlists.push(playlist.clone());
         drop(guard);
@@ -151,6 +152,21 @@ impl Library {
             .find(|p| p.id == id)
             .ok_or("歌单不存在")?;
         playlist.name = name.to_string();
+        let updated = playlist.clone();
+        drop(guard);
+        self.request_save();
+        Ok(updated)
+    }
+
+    pub fn set_playlist_cover(&self, id: &str, cover_url: &str) -> Result<Playlist, String> {
+        let normalized = crate::model::normalize_url(cover_url);
+        let mut guard = self.shared.state.lock().unwrap();
+        let playlist = guard
+            .playlists
+            .iter_mut()
+            .find(|p| p.id == id)
+            .ok_or("歌单不存在")?;
+        playlist.cover_url = (!normalized.is_empty()).then_some(normalized);
         let updated = playlist.clone();
         drop(guard);
         self.request_save();

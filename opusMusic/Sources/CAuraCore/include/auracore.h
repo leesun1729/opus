@@ -47,6 +47,7 @@ char *aura_library_state(AuraCore *core);
 char *aura_library_create_playlist(AuraCore *core, const char *name);
 char *aura_library_delete_playlist(AuraCore *core, const char *id);
 char *aura_library_rename_playlist(AuraCore *core, const char *id, const char *name);
+char *aura_library_set_playlist_cover(AuraCore *core, const char *id, const char *cover_url);
 char *aura_library_add_tracks(AuraCore *core, const char *playlist_id, const char *tracks_json);
 char *aura_library_remove_track(AuraCore *core, const char *playlist_id, const char *track_key);
 char *aura_library_move_track(AuraCore *core, const char *playlist_id, int32_t from, int32_t to);

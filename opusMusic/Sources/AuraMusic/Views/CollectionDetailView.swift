@@ -28,6 +28,7 @@ struct CollectionDetailView<HeaderArt: View>: View {
     let backdropCoverURL: String?
     let backdropTrack: Track?
     let presetBackdrop: CoverBackdropColor?
+    let backdropPreset: ActiveDetailBackdrop.Preset?
     let fullBleedArt: (() -> AnyView)?
     let onPlay: () -> Void
     let onShuffle: () -> Void
@@ -56,6 +57,7 @@ struct CollectionDetailView<HeaderArt: View>: View {
         backdropCoverURL: String? = nil,
         backdropTrack: Track? = nil,
         presetBackdrop: CoverBackdropColor? = nil,
+        backdropPreset: ActiveDetailBackdrop.Preset? = nil,
         fullBleedArt: (() -> AnyView)? = nil,
         onPlay: @escaping () -> Void,
         onShuffle: @escaping () -> Void,
@@ -76,6 +78,7 @@ struct CollectionDetailView<HeaderArt: View>: View {
         self.backdropCoverURL = backdropCoverURL
         self.backdropTrack = backdropTrack
         self.presetBackdrop = presetBackdrop
+        self.backdropPreset = backdropPreset
         self.fullBleedArt = fullBleedArt
         self.onPlay = onPlay
         self.onShuffle = onShuffle
@@ -121,7 +124,11 @@ struct CollectionDetailView<HeaderArt: View>: View {
     var body: some View {
         let backdrop = resolvedBackdrop
         let palette = CoverPagePalette(backdrop: backdrop)
-        let heroHeight: CGFloat = isCompact ? 460 : 380
+        let activeBackdrop = ActiveDetailBackdrop(
+            color: backdrop,
+            preset: backdropPreset ?? .cover(url: normalizedBackdropURL, seed: title)
+        )
+        let heroHeight: CGFloat = isCompact ? 420 : 420
 
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 20) {
@@ -161,7 +168,7 @@ struct CollectionDetailView<HeaderArt: View>: View {
             }
             .padding(.horizontal, isCompact ? 18 : 34)
 #if os(iOS)
-            .padding(.top, isCompact ? 0 : 12)
+            .padding(.top, isCompact ? 12 : 12)
             .padding(.bottom, 28)
 #else
             .padding(.top, 36)
@@ -173,42 +180,49 @@ struct CollectionDetailView<HeaderArt: View>: View {
         } action: { _, y in
             scrollOffset = y
         }
-        .background(alignment: .top) {
-            ImmersiveFullBleedBackdrop(
-                scrollOffset: scrollOffset,
-                heroHeight: heroHeight,
-                pageBackground: palette.background,
-                softBlur: !isCompact,
-                fadeStart: isCompact ? 0.48 : 0.25
-            ) {
-                if let fullBleedArt {
-                    fullBleedArt()
-                } else {
-                    SoftenedCoverHeroImage(
-                        url: normalizedBackdropURL,
-                        seed: title,
-                        heroHeight: heroHeight,
-                        isWide: !isCompact
-                    )
-                }
-            }
 #if os(iOS)
-            .ignoresSafeArea(edges: isCompact ? .top : [])
-#endif
-        }
         .background {
-            palette.background.ignoresSafeArea()
+            AmbientCoverBackdropLayer(
+                backdrop: activeBackdrop,
+                heroHeight: heroHeight,
+                scrollOffset: scrollOffset
+            )
+            .ignoresSafeArea()
         }
-        .environment(\.coverPagePalette, palette)
-        .environment(\.colorScheme, palette.colorScheme)
-#if os(iOS)
-        .ignoresSafeArea(edges: isCompact ? .top : [])
-        .scrollEdgeEffectHidden(true, for: .top)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbarColorScheme(palette.colorScheme, for: .navigationBar)
         .toolbarColorScheme(palette.colorScheme, for: .tabBar)
+        .toolbar {
+            if isEditable && (onRename != nil || onDelete != nil) {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        if onRename != nil {
+                            Button {
+                                renameText = title
+                                isRenamePresented = true
+                            } label: {
+                                Label(settings.t("重命名歌单", "Rename Playlist"), systemImage: "pencil")
+                            }
+                        }
+                        if onDelete != nil {
+                            Button(role: .destructive) {
+                                isDeletePresented = true
+                            } label: {
+                                Label(settings.t("删除歌单", "Delete Playlist"), systemImage: "trash")
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                    }
+                }
+            }
+        }
+#else
+        .preference(key: ActiveDetailBackdropKey.self, value: activeBackdrop)
 #endif
+        .environment(\.coverPagePalette, palette)
+        .environment(\.colorScheme, palette.colorScheme)
         .task(id: backdropTaskID) {
             guard presetBackdrop == nil else {
                 extractedBackdrop = nil
@@ -260,30 +274,33 @@ struct CollectionDetailView<HeaderArt: View>: View {
     @ViewBuilder
     private func heroHeader(palette: CoverPagePalette) -> some View {
         if isCompact {
-            VStack(alignment: .center, spacing: 6) {
-                Color.clear.frame(height: 270)
-                Text(eyebrow.uppercased())
-                    .font(.system(size: 11, weight: .bold))
-                    .tracking(1.4)
-                    .foregroundStyle(palette.secondaryText)
-                Text(title)
-                    .font(.system(size: 28, weight: .heavy))
-                    .foregroundStyle(palette.primaryText)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.7)
-                if let note, !note.isEmpty {
-                    Text(note)
-                        .font(.aura(12.5))
+            VStack(alignment: .center, spacing: 14) {
+                headerArt()
+                VStack(alignment: .center, spacing: 6) {
+                    Text(eyebrow.uppercased())
+                        .font(.system(size: 11, weight: .bold))
+                        .tracking(1.4)
                         .foregroundStyle(palette.secondaryText)
+                    Text(title)
+                        .font(.system(size: 26, weight: .heavy))
+                        .foregroundStyle(palette.primaryText)
                         .multilineTextAlignment(.center)
-                        .lineSpacing(2)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.7)
+                    if let note, !note.isEmpty {
+                        Text(note)
+                            .font(.aura(12.5))
+                            .foregroundStyle(palette.secondaryText)
+                            .multilineTextAlignment(.center)
+                            .lineSpacing(2)
+                    }
+                    Text(meta)
+                        .font(.aura(12.5, .medium))
+                        .foregroundStyle(palette.secondaryText)
                 }
-                Text(meta)
-                    .font(.aura(12.5, .medium))
-                    .foregroundStyle(palette.secondaryText)
             }
             .frame(maxWidth: .infinity)
+            .padding(.top, 8)
         } else {
             HStack(alignment: .bottom, spacing: 26) {
                 headerArt()
@@ -365,17 +382,17 @@ struct CollectionDetailView<HeaderArt: View>: View {
         // view) before the first frame can be shown.
         LazyVStack(alignment: .leading, spacing: 2) {
             if isEditable, let playlistId {
-                ForEach(tracks.indices, id: \.self) { index in
+                ForEach(Array(tracks.enumerated()), id: \.offset) { _, track in
                     PlaylistTrackRow(
-                        track: tracks[index],
+                        track: track,
                         context: tracks,
                         playlistId: playlistId
                     )
                 }
             } else {
-                ForEach(tracks.indices, id: \.self) { index in
+                ForEach(Array(tracks.enumerated()), id: \.offset) { _, track in
                     TrackRow(
-                        track: tracks[index],
+                        track: track,
                         context: tracks,
                         showAlbum: true
                     )

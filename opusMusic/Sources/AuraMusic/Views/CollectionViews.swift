@@ -6,6 +6,9 @@ struct PlaylistView: View {
 
     var body: some View {
         if let playlist = model.playlist(withId: playlistId) {
+            let backdropURL = !playlist.normalizedCoverUrl.isEmpty
+                ? playlist.normalizedCoverUrl
+                : playlist.tracks.first?.normalizedCoverUrl
             CollectionDetailView(
                 eyebrow: eyebrow(for: playlist),
                 title: playlist.name,
@@ -15,23 +18,14 @@ struct PlaylistView: View {
                 playlistId: playlist.id,
                 importMissed: model.importMissed[playlist.id] ?? [],
                 isEditable: true,
-                backdropCoverURL: playlist.tracks.first?.normalizedCoverUrl,
+                backdropCoverURL: backdropURL,
                 backdropTrack: playlist.tracks.first,
-                fullBleedArt: {
-                    if let first = playlist.tracks.first, !first.normalizedCoverUrl.isEmpty {
-                        return AnyView(SoftenedCoverHeroImage(url: first.normalizedCoverUrl, seed: playlist.name, heroHeight: 460))
-                    }
-                    return AnyView(
-                        PlaylistArtwork(playlist: playlist, size: 520, cornerRadius: 0)
-                            .scaledToFill()
-                    )
-                },
                 onPlay: { model.playPlaylist(playlist) },
                 onShuffle: { model.playPlaylist(playlist, shuffled: true) },
                 onRename: { name in model.renamePlaylist(id: playlist.id, to: name) },
                 onDelete: { model.deletePlaylist(id: playlist.id) }
             ) {
-                PlaylistArtwork(playlist: playlist, size: 172, cornerRadius: 18)
+                PlaylistArtwork(playlist: playlist, size: 212, cornerRadius: 16)
             }
         } else {
             EmptyStateView(
@@ -68,29 +62,11 @@ struct FavoritesView: View {
             emptyTitle: settings.t("还没有喜爱歌曲", "No Favorites Yet"),
             emptyMessage: settings.t("点击歌曲右侧的星标，或在右键菜单里选择「喜爱歌曲」。", "Tap the star on any song to save it to Favorites."),
             presetBackdrop: .favorites,
-            fullBleedArt: {
-                AnyView(
-                    ZStack {
-                        LinearGradient(
-                            colors: [
-                                Color(red: 0.99, green: 0.25, blue: 0.45),
-                                Color(red: 0.72, green: 0.14, blue: 0.40),
-                                Color(red: 0.55, green: 0.16, blue: 0.72),
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                        Image(systemName: "star.fill")
-                            .font(.system(size: 168, weight: .bold))
-                            .foregroundStyle(Color.white.opacity(0.24))
-                            .offset(y: -48)
-                    }
-                )
-            },
+            backdropPreset: .favorites,
             onPlay: { model.playContext(tracks, startingAt: 0) },
             onShuffle: { model.shufflePlay(tracks) }
         ) {
-            FavoriteArtworkTile(size: 172)
+            FavoriteArtworkTile(size: 196)
         }
     }
 }
@@ -110,29 +86,11 @@ struct RecentView: View {
             emptyTitle: settings.t("还没有播放记录", "No Play History"),
             emptyMessage: settings.t("播放过的歌曲会在这里出现，最多保留 40 首。", "Songs you play will appear here (up to 40 tracks)."),
             presetBackdrop: .recent,
-            fullBleedArt: {
-                AnyView(
-                    ZStack {
-                        LinearGradient(
-                            colors: [
-                                Color(red: 0.22, green: 0.48, blue: 0.98),
-                                Color(red: 0.14, green: 0.28, blue: 0.72),
-                                Color(red: 0.10, green: 0.16, blue: 0.48),
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                        Image(systemName: "clock.fill")
-                            .font(.system(size: 168, weight: .bold))
-                            .foregroundStyle(Color.white.opacity(0.22))
-                            .offset(y: -48)
-                    }
-                )
-            },
+            backdropPreset: .recent,
             onPlay: { model.playContext(tracks, startingAt: 0) },
             onShuffle: { model.shufflePlay(tracks) }
         ) {
-            ClockArtworkTile(size: 172)
+            ClockArtworkTile(size: 196)
         }
     }
 }

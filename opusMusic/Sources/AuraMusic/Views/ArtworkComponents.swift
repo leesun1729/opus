@@ -57,7 +57,7 @@ struct ArtworkView: View {
         let px = ArtworkStore.pixelBucket(for: size)
         let taskKey = "\(baseLoadID)|px:\(px)"
         let image: PlatformImage? = {
-            if loadedKey == taskKey {
+            if loadedKey == taskKey, let loadedImage {
                 return loadedImage
             }
             guard let track else { return nil }
@@ -98,11 +98,10 @@ struct ArtworkView: View {
                 loadedKey = taskKey
                 return
             }
-            loadedImage = nil
-            loadedKey = taskKey
             let decoded = await store.image(for: track, maxPixel: px)
-            if !Task.isCancelled {
+            if !Task.isCancelled, let decoded {
                 loadedImage = decoded
+                loadedKey = taskKey
             }
         }
     }
@@ -134,7 +133,7 @@ struct RemoteCoverView: View {
         let normURL = normalizedURL
         let taskKey = "remote|\(normURL)|px:\(px)"
         let image: PlatformImage? = {
-            if loadedKey == taskKey { return loadedImage }
+            if loadedKey == taskKey, let loadedImage { return loadedImage }
             return ArtworkStore.shared.cachedImage(forURL: normURL, maxPixel: px)
         }()
 
@@ -182,11 +181,10 @@ struct RemoteCoverView: View {
                 loadedKey = taskKey
                 return
             }
-            loadedImage = nil
-            loadedKey = taskKey
             let decoded = await store.image(forURL: normURL, maxPixel: px)
-            if !Task.isCancelled {
+            if !Task.isCancelled, let decoded {
                 loadedImage = decoded
+                loadedKey = taskKey
             }
         }
     }
@@ -214,7 +212,7 @@ struct FillRemoteArtworkView: View {
         let normURL = normalizedURL
         let taskKey = "fill|\(normURL)|px:\(maxPixel)"
         let image: PlatformImage? = {
-            if loadedKey == taskKey { return loadedImage }
+            if loadedKey == taskKey, let loadedImage { return loadedImage }
             return ArtworkStore.shared.cachedImage(forURL: normURL, maxPixel: maxPixel)
         }()
 
@@ -243,11 +241,10 @@ struct FillRemoteArtworkView: View {
                 loadedKey = taskKey
                 return
             }
-            loadedImage = nil
-            loadedKey = taskKey
             let decoded = await store.image(forURL: normURL, maxPixel: maxPixel)
-            if !Task.isCancelled {
+            if !Task.isCancelled, let decoded {
                 loadedImage = decoded
+                loadedKey = taskKey
             }
         }
     }
@@ -301,9 +298,28 @@ struct PlaylistArtwork: View {
     private var tracks: [Track] { Array(playlist.tracks.prefix(4)) }
 
     var body: some View {
+        if !playlist.normalizedCoverUrl.isEmpty {
+            RemoteCoverView(
+                url: playlist.normalizedCoverUrl,
+                seed: playlist.name,
+                size: size,
+                cornerRadius: cornerRadius,
+                shadow: true
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.6)
+                    .allowsHitTesting(false)
+            )
+        } else {
+            collageBody
+        }
+    }
+
+    private var collageBody: some View {
         let gap: CGFloat = 1
         let half = (size - gap) / 2
-        ZStack {
+        return ZStack {
             if tracks.isEmpty {
                 OpusLogo(size: size, cornerRadius: 0)
                     .frame(width: size, height: size)
@@ -626,7 +642,7 @@ struct SoftenedCoverHeroImage: View {
         let totalH = Int(heroHeight * 1.15)
         let taskKey = "soft|\(normURL)|\(bucketW)x\(coverH)"
         let image: PlatformImage? = {
-            if loadedKey == taskKey { return loadedImage }
+            if loadedKey == taskKey, let loadedImage { return loadedImage }
             return ArtworkStore.shared.cachedSoftenedCover(forURL: normURL, bucketWidth: bucketW, coverHeight: coverH)
         }()
 
@@ -655,16 +671,176 @@ struct SoftenedCoverHeroImage: View {
                 loadedKey = taskKey
                 return
             }
-            loadedKey = taskKey
             let rendered = await ArtworkStore.shared.softenedCover(
                 forURL: normURL,
                 bucketWidth: bucketW,
                 coverHeight: coverH,
                 totalHeight: totalH
             )
-            if !Task.isCancelled {
+            if !Task.isCancelled, let rendered {
                 withAnimation(.easeOut(duration: 0.28)) {
                     loadedImage = rendered
+                    loadedKey = taskKey
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Full-Window Atmospheric Cover Backdrop (macOS & iOS/iPadOS)
+
+struct ActiveDetailBackdrop: Equatable {
+    enum Preset: Equatable {
+        case cover(url: String, seed: String)
+        case dailyMix
+        case radarMix
+        case favorites
+        case recent
+    }
+
+    let color: CoverBackdropColor
+    let preset: Preset
+    var dimFactor: Double = 1.0
+}
+
+struct ActiveDetailBackdropKey: PreferenceKey {
+    static let defaultValue: ActiveDetailBackdrop? = nil
+    static func reduce(value: inout ActiveDetailBackdrop?, nextValue: () -> ActiveDetailBackdrop?) {
+        if let next = nextValue() {
+            value = next
+        }
+    }
+}
+
+/// Renders a crisp, non-pixelated full-screen / full-window ambient cover
+/// backdrop with smoothstep dissolution into the extracted palette color.
+struct AmbientCoverBackdropLayer: View {
+    let backdrop: ActiveDetailBackdrop
+    var heroHeight: CGFloat = 420
+    var scrollOffset: CGFloat = 0
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let baseFill = backdrop.color.dimmed(by: backdrop.dimFactor)
+        let pull = max(0, scrollOffset)
+        let magnification: CGFloat = reduceMotion ? 1.0 : (1.0 + pull / 520.0)
+        let upward = max(0, -scrollOffset)
+        let opacity = max(0.0, 1.0 - Double(upward) / 560.0)
+
+        GeometryReader { geo in
+            ZStack(alignment: .top) {
+                baseFill
+                    .frame(width: geo.size.width, height: geo.size.height)
+
+                if opacity > 0.01 {
+                    ambientWash(baseFill: baseFill)
+                        .frame(width: geo.size.width, height: min(geo.size.height, heroHeight))
+                        .clipped()
+                        .overlay {
+                            SmoothstepBackdropFade(color: baseFill, startLocation: 0.16, endLocation: 1.0)
+                        }
+                        .scaleEffect(magnification, anchor: .top)
+                        .offset(y: min(0, scrollOffset) * 0.45)
+                        .opacity(opacity)
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private func ambientWash(baseFill: Color) -> some View {
+        switch backdrop.preset {
+        case .dailyMix:
+            DailyMixHeroBackground()
+                .opacity(0.82)
+        case .radarMix:
+            RadarHeroBackground()
+                .opacity(0.82)
+        case .favorites:
+            LinearGradient(
+                colors: [
+                    Color(red: 0.99, green: 0.25, blue: 0.45),
+                    Color(red: 0.72, green: 0.14, blue: 0.40),
+                    baseFill,
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .opacity(0.88)
+        case .recent:
+            LinearGradient(
+                colors: [
+                    Color(red: 0.22, green: 0.48, blue: 0.98),
+                    Color(red: 0.14, green: 0.28, blue: 0.72),
+                    baseFill,
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .opacity(0.88)
+        case .cover(let url, let seed):
+            AmbientBlurredCoverTexture(url: url, seed: seed)
+        }
+    }
+}
+
+private struct AmbientBlurredCoverTexture: View {
+    let url: String
+    let seed: String
+    @AuraState private var loadedImage: PlatformImage? = nil
+    @AuraState private var loadedKey: String = ""
+
+    private var normalizedURL: String {
+        let u = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        if u.hasPrefix("//") { return "https:" + u }
+        if u.hasPrefix("http://") { return "https://" + u.dropFirst(7) }
+        return u
+    }
+
+    var body: some View {
+        let norm = normalizedURL
+        let taskKey = "ambient|\(norm)"
+        let image: PlatformImage? = {
+            if loadedKey == taskKey, let loadedImage { return loadedImage }
+            return ArtworkStore.shared.cachedImage(forURL: norm, maxPixel: 256)
+        }()
+
+        ZStack {
+            ArtworkPalette.gradient(for: seed)
+                .opacity(0.55)
+            if let image {
+                Color.clear
+                    .overlay {
+                        Image(platformImage: image)
+                            .resizable()
+                            .scaledToFill()
+                    }
+                    .scaleEffect(1.22)
+                    .saturation(1.38)
+                    .blur(radius: 44)
+                    .clipped()
+                    .opacity(0.82)
+                    .drawingGroup()
+                    .transition(.opacity)
+            }
+        }
+        .clipped()
+        .task(id: taskKey) {
+            guard !norm.isEmpty else { return }
+            if let cached = ArtworkStore.shared.cachedImage(forURL: norm, maxPixel: 256) {
+                loadedImage = cached
+                loadedKey = taskKey
+                return
+            }
+            let decoded = await ArtworkStore.shared.image(forURL: norm, maxPixel: 256)
+            if !Task.isCancelled, let decoded {
+                withAnimation(.easeOut(duration: 0.30)) {
+                    loadedImage = decoded
+                    loadedKey = taskKey
                 }
             }
         }

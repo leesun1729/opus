@@ -44,7 +44,7 @@ struct SearchView: View {
         .navigationBarTitleDisplayMode(.large)
         .searchable(
             text: Binding(get: { model.searchQuery }, set: { model.searchQuery = $0 }),
-            placement: .automatic,
+            placement: .navigationBarDrawer(displayMode: .always),
             prompt: settings.t("搜索歌曲、歌手、专辑…", "Search songs, artists, albums…")
         )
         .onSubmit(of: .search) { model.submitSearch() }
@@ -218,20 +218,21 @@ struct SearchView: View {
     }
 
     private var resultsList: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        let results = model.searchResults
+        return VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("「\(model.submittedQuery)」")
                     .font(.aura(16, .bold))
                     .foregroundStyle(Color.auraText)
-                Text(settings.t("\(model.searchResults.count) 首结果", "\(model.searchResults.count) results"))
+                Text(settings.t("\(results.count) 首结果", "\(results.count) results"))
                     .font(.aura(12.5))
                     .foregroundStyle(Color.auraSecondary)
                 Spacer(minLength: 0)
             }
             .padding(.bottom, 4)
             LazyVStack(alignment: .leading, spacing: 2) {
-                ForEach(model.searchResults.indices, id: \.self) { index in
-                    TrackRow(track: model.searchResults[index], context: model.searchResults, showAlbum: true)
+                ForEach(Array(results.enumerated()), id: \.offset) { _, track in
+                    TrackRow(track: track, context: results, showAlbum: true)
                 }
             }
         }

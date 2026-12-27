@@ -121,6 +121,14 @@ struct Playlist: Codable, Identifiable, Hashable, Sendable {
     var tracks: [Track] = []
     var createdAt: Int64 = 0
     var note: String? = nil
+    var coverUrl: String? = nil
+
+    var normalizedCoverUrl: String {
+        let u = (coverUrl ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if u.hasPrefix("//") { return "https:" + u }
+        if u.hasPrefix("http://") { return "https://" + u.dropFirst(7) }
+        return u
+    }
 
     var totalDurationMs: Int { tracks.reduce(0) { $0 + max(0, $1.durationMs) } }
 

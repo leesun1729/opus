@@ -175,6 +175,10 @@ final class CoreBridge: @unchecked Sendable {
         call { aura_library_rename_playlist($0, id, name) }
     }
 
+    func setPlaylistCover(playlistId: String, coverUrl: String) -> Result<Playlist, CoreError> {
+        call { aura_library_set_playlist_cover($0, playlistId, coverUrl) }
+    }
+
     func addTracks(playlistId: String, tracks: [Track]) -> Result<Playlist, CoreError> {
         guard let json = encode(tracks) else { return .failure(CoreError("曲目编码失败")) }
         return call { aura_library_add_tracks($0, playlistId, json) }

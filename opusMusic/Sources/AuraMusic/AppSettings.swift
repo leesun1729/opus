@@ -207,6 +207,16 @@ final class AppSettings {
         didSet { defaults.set(min(12, max(1, crossfadeDuration)), forKey: Self.crossfadeDurationKey) }
     }
 
+    static let hiddenRemotePlaylistKeysKey = "aura.hiddenRemotePlaylistKeys"
+    var hiddenRemotePlaylistKeys: Set<String> {
+        didSet { defaults.set(Array(hiddenRemotePlaylistKeys), forKey: Self.hiddenRemotePlaylistKeysKey) }
+    }
+
+    nonisolated static let syncedCloudPlaylistOrderKey = "opus.syncedCloudPlaylistOrder"
+    var syncedCloudPlaylistOrder: [String] {
+        didSet { defaults.set(syncedCloudPlaylistOrder, forKey: Self.syncedCloudPlaylistOrderKey) }
+    }
+
     /// True when the active language preference resolves to English.
     var isEnglish: Bool {
         language.resolvesToEnglish
@@ -234,6 +244,9 @@ final class AppSettings {
         crossfadeEnabled = Self.bool(forKey: Self.crossfadeEnabledKey, default: Self.defaultCrossfadeEnabled, in: store)
         let storedCrossfade = store.object(forKey: Self.crossfadeDurationKey) as? Double ?? Self.defaultCrossfadeDuration
         crossfadeDuration = min(12, max(1, storedCrossfade))
+        let storedHidden = store.stringArray(forKey: Self.hiddenRemotePlaylistKeysKey) ?? []
+        hiddenRemotePlaylistKeys = Set(storedHidden)
+        syncedCloudPlaylistOrder = store.stringArray(forKey: Self.syncedCloudPlaylistOrderKey) ?? []
     }
 
     nonisolated static func bool(forKey key: String, default fallback: Bool, in defaults: UserDefaults? = nil) -> Bool {

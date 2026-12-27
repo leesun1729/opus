@@ -51,11 +51,12 @@ struct QueuePanel: View {
                         .padding(.vertical, 28)
                         .padding(.horizontal, 12)
                     } else {
-                        ForEach(model.queue.upNext.indices, id: \.self) { position in
+                        let rows = Array(zip(model.queue.upNext, model.queue.upNextIndices).enumerated())
+                        ForEach(rows, id: \.offset) { position, pair in
                             QueueRow(
-                                track: model.queue.upNext[position],
+                                track: pair.0,
                                 position: position,
-                                trackIndex: model.queue.upNextIndices[position]
+                                trackIndex: pair.1
                             )
                         }
                     }

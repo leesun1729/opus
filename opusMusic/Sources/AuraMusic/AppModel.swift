@@ -276,7 +276,7 @@ final class AppModel {
 
         isLoadingDiscovery = true
         if case .success(let feed) = await discoveryTask {
-            discovery = feed
+            discovery = filterHiddenRemotePlaylists(feed)
         }
         if case .success(let acct) = await runDetached({ CoreBridge.shared.accountsState() }) {
             accounts = acct
@@ -441,7 +441,7 @@ final class AppModel {
         isLoadingDiscovery = true
         let result = await runDetached { CoreBridge.shared.discoverHome() }
         if case .success(let feed) = result {
-            discovery = feed
+            discovery = filterHiddenRemotePlaylists(feed)
         }
         if case .success(let acct) = await runDetached({ CoreBridge.shared.accountsState() }) {
             accounts = acct
@@ -511,6 +511,140 @@ final class AppModel {
         refreshDiscovery()
     }
 
+    func filterHiddenRemotePlaylists(_ feed: DiscoveryFeed) -> DiscoveryFeed {
+        let hidden = settings.hiddenRemotePlaylistKeys
+        guard !hidden.isEmpty else { return feed }
+        var filtered = feed
+        filtered.neteasePlaylists.removeAll { hidden.contains($0.routeKey) }
+        filtered.kugouPlaylists.removeAll { hidden.contains($0.routeKey) }
+        return filtered
+    }
+
+    func isSyncedCloudPlaylist(_ summary: RemotePlaylistSummary) -> Bool {
+        let key = summary.routeKey
+        return discovery.neteasePlaylists.contains { $0.routeKey == key }
+            || discovery.kugouPlaylists.contains { $0.routeKey == key }
+    }
+
+    var orderedSyncedCloudPlaylists: [RemotePlaylistSummary] {
+        var seen = Set<String>()
+        var combined: [RemotePlaylistSummary] = []
+        for item in discovery.neteasePlaylists + discovery.kugouPlaylists {
+            if seen.insert(item.routeKey).inserted {
+                combined.append(item)
+            }
+        }
+        let order = settings.syncedCloudPlaylistOrder
+        guard !order.isEmpty else { return combined }
+        var rankByKey: [String: Int] = [:]
+        rankByKey.reserveCapacity(order.count)
+        for (idx, key) in order.enumerated() where rankByKey[key] == nil {
+            rankByKey[key] = idx
+        }
+        let fallbackBase = order.count
+        return combined.enumerated()
+            .sorted { lhs, rhs in
+                let lRank = rankByKey[lhs.element.routeKey] ?? (fallbackBase + lhs.offset)
+                let rRank = rankByKey[rhs.element.routeKey] ?? (fallbackBase + rhs.offset)
+                return lRank < rRank
+            }
+            .map(\.element)
+    }
+
+    var hasCustomSyncedCloudPlaylistOrder: Bool {
+        !settings.syncedCloudPlaylistOrder.isEmpty
+    }
+
+    func moveSyncedCloudPlaylists(from offsets: IndexSet, to destination: Int) {
+        var keys = orderedSyncedCloudPlaylists.map(\.routeKey)
+        guard !keys.isEmpty else { return }
+        keys.move(fromOffsets: offsets, toOffset: destination)
+        settings.syncedCloudPlaylistOrder = keys
+    }
+
+    @discardableResult
+    func moveSyncedCloudPlaylist(fromKey sourceKey: String, toKey targetKey: String) -> Bool {
+        guard sourceKey != targetKey else { return false }
+        var keys = orderedSyncedCloudPlaylists.map(\.routeKey)
+        guard let fromIndex = keys.firstIndex(of: sourceKey),
+              let toIndex = keys.firstIndex(of: targetKey) else {
+            return false
+        }
+        let moved = keys.remove(at: fromIndex)
+        keys.insert(moved, at: toIndex)
+        settings.syncedCloudPlaylistOrder = keys
+        return true
+    }
+
+    func moveSyncedCloudPlaylist(_ summary: RemotePlaylistSummary, offset: Int) {
+        var keys = orderedSyncedCloudPlaylists.map(\.routeKey)
+        guard let index = keys.firstIndex(of: summary.routeKey) else { return }
+        let target = min(max(0, index + offset), keys.count - 1)
+        guard target != index else { return }
+        let moved = keys.remove(at: index)
+        keys.insert(moved, at: target)
+        settings.syncedCloudPlaylistOrder = keys
+    }
+
+    func pinSyncedCloudPlaylistToTop(_ summary: RemotePlaylistSummary) {
+        var keys = orderedSyncedCloudPlaylists.map(\.routeKey)
+        guard let index = keys.firstIndex(of: summary.routeKey), index > 0 else { return }
+        let moved = keys.remove(at: index)
+        keys.insert(moved, at: 0)
+        settings.syncedCloudPlaylistOrder = keys
+    }
+
+    func canMoveSyncedCloudPlaylist(_ summary: RemotePlaylistSummary, offset: Int) -> Bool {
+        let keys = orderedSyncedCloudPlaylists.map(\.routeKey)
+        guard let index = keys.firstIndex(of: summary.routeKey) else { return false }
+        let target = index + offset
+        return target >= 0 && target < keys.count
+    }
+
+    func resetSyncedCloudPlaylistOrder() {
+        guard !settings.syncedCloudPlaylistOrder.isEmpty else { return }
+        settings.syncedCloudPlaylistOrder = []
+        showToast(settings.t("已恢复云端歌单默认排序", "Restored default cloud playlist order"), icon: "arrow.uturn.backward")
+    }
+
+    func removeRemotePlaylist(_ summary: RemotePlaylistSummary) {
+        let key = summary.routeKey
+        settings.hiddenRemotePlaylistKeys.insert(key)
+        settings.syncedCloudPlaylistOrder.removeAll { $0 == key }
+        discovery.neteasePlaylists.removeAll { $0.routeKey == key }
+        discovery.kugouPlaylists.removeAll { $0.routeKey == key }
+        remotePlaylistCache.removeValue(forKey: key)
+        remotePlaylistErrors.removeValue(forKey: key)
+        loadingRemotePlaylistKeys.remove(key)
+#if os(iOS)
+        let matches: (Destination) -> Bool = {
+            if case .remotePlaylist(let current) = $0 { return current.routeKey == key }
+            return false
+        }
+        homeNavPath.removeAll(where: matches)
+        libraryNavPath.removeAll(where: matches)
+        searchNavPath.removeAll(where: matches)
+        iPadDetailNavPath.removeAll(where: matches)
+        if case .remotePlaylist(let current) = mobileTab, current.routeKey == key {
+            mobileTab = .allPlaylists
+            destination = .allPlaylists
+        } else if case .remotePlaylist(let current) = destination, current.routeKey == key {
+            destination = .home
+        }
+#else
+        if case .remotePlaylist(let current) = destination, current.routeKey == key {
+            withAnimation(.easeInOut(duration: 0.22)) { destination = .home }
+        }
+#endif
+        showToast(settings.t("已移除云端歌单「\(summary.name)」", "Removed \"\(summary.name)\""), icon: "trash.fill")
+    }
+
+    func restoreHiddenRemotePlaylists() {
+        guard !settings.hiddenRemotePlaylistKeys.isEmpty else { return }
+        settings.hiddenRemotePlaylistKeys.removeAll()
+        refreshDiscovery(showFeedback: true)
+    }
+
     func loadRemotePlaylistIfNeeded(_ summary: RemotePlaylistSummary, force: Bool = false) {
         let key = summary.routeKey
         if !force, remotePlaylistCache[key] != nil { return }
@@ -528,8 +662,20 @@ final class AppModel {
                 if merged.playlist.name == "酷狗歌单" || merged.playlist.name.isEmpty {
                     merged.playlist.name = summary.name
                 }
-                if merged.playlist.coverUrl.isEmpty {
+                if !summary.coverUrl.isEmpty && (merged.playlist.coverUrl.isEmpty || summary.source == "kugou") {
                     merged.playlist.coverUrl = summary.coverUrl
+                }
+                if summary.coverUrl.isEmpty && !merged.playlist.coverUrl.isEmpty {
+                    let backfilled = merged.playlist.coverUrl
+                    if let idx = discovery.neteasePlaylists.firstIndex(where: { $0.routeKey == key }) {
+                        discovery.neteasePlaylists[idx].coverUrl = backfilled
+                    }
+                    if let idx = discovery.kugouPlaylists.firstIndex(where: { $0.routeKey == key }) {
+                        discovery.kugouPlaylists[idx].coverUrl = backfilled
+                    }
+                    if let idx = discovery.recommendedPlaylists.firstIndex(where: { $0.routeKey == key }) {
+                        discovery.recommendedPlaylists[idx].coverUrl = backfilled
+                    }
                 }
                 if merged.playlist.creator.isEmpty {
                     merged.playlist.creator = summary.creator
@@ -550,6 +696,7 @@ final class AppModel {
             return
         }
         let name = summary.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let coverUrl = summary.normalizedCoverUrl
         Task {
             let created = await runDetached { CoreBridge.shared.createPlaylist(name: name.isEmpty ? "精选歌单" : name) }
             guard case .success(let playlist) = created else {
@@ -557,7 +704,14 @@ final class AppModel {
                 return
             }
             let added = await runDetached { CoreBridge.shared.addTracks(playlistId: playlist.id, tracks: tracks) }
-            if case .success(let updated) = added {
+            if case .success(var updated) = added {
+                if !coverUrl.isEmpty,
+                   case .success(let withCover) = await runDetached({
+                       CoreBridge.shared.setPlaylistCover(playlistId: playlist.id, coverUrl: coverUrl)
+                   })
+                {
+                    updated = withCover
+                }
                 libraryMutationEpoch += 1
                 library.playlists.append(updated)
                 showToast("已将「\(updated.name)」加入资料库", icon: "checkmark.circle.fill")

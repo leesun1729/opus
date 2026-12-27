@@ -34,8 +34,10 @@ struct HomeView: View {
         return model.allLibraryTracks
     }
 
+    @AuraState private var isOrderSheetPresented = false
+
     private var syncedCloudPlaylists: [RemotePlaylistSummary] {
-        model.discovery.neteasePlaylists + model.discovery.kugouPlaylists
+        model.orderedSyncedCloudPlaylists
     }
 
     var body: some View {
@@ -104,6 +106,11 @@ struct HomeView: View {
             }
         }
 #endif
+        .sheet(isPresented: $isOrderSheetPresented) {
+            SyncedPlaylistOrderSheet()
+                .environment(model)
+                .environment(settings)
+        }
     }
 
     // MARK: - Top Header (Unified Account + Settings Avatar Trigger)
@@ -303,12 +310,35 @@ struct HomeView: View {
 
     private var cloudAccountPlaylistsSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            sectionHeading(
-                settings.t("账号同步歌单", "Cloud Synced Playlists"),
-                trailingActionTitle: settings.t("账号与设置", "Account & Settings")
-            ) {
-                model.navigate(to: .settings)
+            HStack(alignment: .firstTextBaseline, spacing: 14) {
+                Text(settings.t("账号同步歌单", "Cloud Synced Playlists"))
+                    .font(.system(size: 21, weight: .bold))
+                    .foregroundStyle(Color.auraText)
+                Spacer()
+                if syncedCloudPlaylists.count > 1 {
+                    Button {
+                        isOrderSheetPresented = true
+                    } label: {
+                        Label(settings.t("排序", "Reorder"), systemImage: "arrow.up.arrow.down")
+                            .font(.aura(12.5, .semibold))
+                            .foregroundStyle(Color.auraAccentSoft)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Button {
+                    model.navigate(to: .settings)
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(settings.t("账号与设置", "Account & Settings"))
+                            .font(.aura(13, .semibold))
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .bold))
+                    }
+                    .foregroundStyle(Color.auraAccentSoft)
+                }
+                .buttonStyle(.plain)
             }
+            .padding(.horizontal, horizontalPadding)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 18) {
                     ForEach(syncedCloudPlaylists) { summary in
