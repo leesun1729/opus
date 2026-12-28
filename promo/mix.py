@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Master original score + tactile foley cues and mux with promo/work/picture.mp4 -> dist/opus-launch.mp4."""
+"""Master 28.0s original 118 BPM score + ink/kinetic-type foley -> dist/opus-launch.mp4."""
 import os
 import sys
 
@@ -21,30 +21,34 @@ bed = (os.path.join(AUDIO, "score_bed.wav"), 0.0)
 FPS = 60
 
 cues = [
-    st.Cue(os.path.join(AUDIO, "fx_glass_open.wav"),  frame=2,    hit_ms=180, start=0.0, length=0.84, db=-7.0,  action="Open glass seam",   pan=0.0),
-    st.Cue(os.path.join(AUDIO, "fx_whoosh_cut.wav"),  frame=192,  hit_ms=180, start=0.0, length=0.43, db=-8.0,  action="Enter macOS Home",  pan=-0.25),
-    st.Cue(os.path.join(AUDIO, "fx_whoosh_cut.wav"),  frame=333,  hit_ms=180, start=0.0, length=0.43, db=-10.0, action="Slide to Playlist", pan=0.22),
-    st.Cue(os.path.join(AUDIO, "fx_whoosh_cut.wav"),  frame=468,  hit_ms=180, start=0.0, length=0.43, db=-8.0,  action="Enter AMLL Lyrics", pan=-0.20),
-    st.Cue(os.path.join(AUDIO, "fx_vinyl_drop.wav"),  frame=732,  hit_ms=25,  start=0.0, length=0.37, db=-5.5,  action="Vinyl needle drop", pan=0.0),
-    st.Cue(os.path.join(AUDIO, "fx_whoosh_cut.wav"),  frame=972,  hit_ms=180, start=0.0, length=0.43, db=-7.5,  action="Device sweep",      pan=0.28),
-    st.Cue(os.path.join(AUDIO, "fx_pulse_click.wav"), frame=1255, hit_ms=5,   start=0.0, length=0.08, db=-9.0,  action="Spec pill 1",       pan=-0.35),
-    st.Cue(os.path.join(AUDIO, "fx_pulse_click.wav"), frame=1271, hit_ms=5,   start=0.0, length=0.08, db=-9.0,  action="Spec pill 2",       pan=0.35),
-    st.Cue(os.path.join(AUDIO, "fx_pulse_click.wav"), frame=1286, hit_ms=5,   start=0.0, length=0.08, db=-9.0,  action="Spec pill 3",       pan=-0.35),
-    st.Cue(os.path.join(AUDIO, "fx_pulse_click.wav"), frame=1302, hit_ms=5,   start=0.0, length=0.08, db=-9.0,  action="Spec pill 4",       pan=0.35),
-    st.Cue(os.path.join(AUDIO, "fx_mark_chime.wav"),  frame=1416, hit_ms=12,  start=0.0, length=1.60, db=-5.0,  action="Opus mark chime",   pan=0.0),
+    st.Cue(os.path.join(AUDIO, "fx_ink_swish.wav"),   frame=3,    hit_ms=180, start=0.0, length=0.70, db=-6.5, action="Ink stroke bloom",   pan=0.0),
+    st.Cue(os.path.join(AUDIO, "fx_type_pop.wav"),    frame=26,   hit_ms=8,   start=0.0, length=0.13, db=-10.0, action="Jumping letters",   pan=-0.25),
+    st.Cue(os.path.join(AUDIO, "fx_glass_open.wav"),  frame=83,   hit_ms=180, start=0.0, length=0.82, db=-7.5, action="OPUS aperture open", pan=0.0),
+    st.Cue(os.path.join(AUDIO, "fx_ink_swish.wav"),   frame=192,  hit_ms=160, start=0.0, length=0.70, db=-6.0, action="Advancing ink matte",pan=-0.18),
+    st.Cue(os.path.join(AUDIO, "fx_band_slice.wav"),  frame=480,  hit_ms=120, start=0.0, length=0.31, db=-6.5, action="Moving bands slice", pan=0.22),
+    st.Cue(os.path.join(AUDIO, "fx_vinyl_drop.wav"),  frame=780,  hit_ms=25,  start=0.0, length=0.37, db=-5.0, action="Open-seam vinyl drop",pan=0.0),
+    st.Cue(os.path.join(AUDIO, "fx_ink_swish.wav"),   frame=786,  hit_ms=180, start=0.0, length=0.68, db=-9.5, action="Ink droplet transfer",pan=-0.15),
+    st.Cue(os.path.join(AUDIO, "fx_whoosh_cut.wav"),  frame=1056, hit_ms=180, start=0.0, length=0.43, db=-7.0, action="Coarse cut to mobile",pan=0.25),
+    st.Cue(os.path.join(AUDIO, "fx_type_pop.wav"),    frame=1062, hit_ms=8,   start=0.0, length=0.13, db=-10.0, action="Mac pop",           pan=-0.35),
+    st.Cue(os.path.join(AUDIO, "fx_type_pop.wav"),    frame=1076, hit_ms=8,   start=0.0, length=0.13, db=-10.0, action="iPhone pop",        pan=0.0),
+    st.Cue(os.path.join(AUDIO, "fx_type_pop.wav"),    frame=1090, hit_ms=8,   start=0.0, length=0.13, db=-10.0, action="iPad pop",          pan=0.35),
+    st.Cue(os.path.join(AUDIO, "fx_pulse_click.wav"), frame=1354, hit_ms=5,   start=0.0, length=0.08, db=-9.0, action="Spec pill 1",        pan=-0.35),
+    st.Cue(os.path.join(AUDIO, "fx_pulse_click.wav"), frame=1366, hit_ms=5,   start=0.0, length=0.08, db=-9.0, action="Spec pill 2",        pan=0.35),
+    st.Cue(os.path.join(AUDIO, "fx_pulse_click.wav"), frame=1378, hit_ms=5,   start=0.0, length=0.08, db=-9.0, action="Spec pill 3",        pan=-0.35),
+    st.Cue(os.path.join(AUDIO, "fx_pulse_click.wav"), frame=1390, hit_ms=5,   start=0.0, length=0.08, db=-9.0, action="Spec pill 4",        pan=0.35),
+    st.Cue(os.path.join(AUDIO, "fx_mark_chime.wav"),  frame=1512, hit_ms=12,  start=0.0, length=1.60, db=-4.8, action="Opus mark chime",    pan=0.0),
 ]
 
-# Ducks: (frame, lead s, recovery s, dip dB)
 ducks = [
-    (2,    0.04, 0.35, -2.5),
-    (732,  0.05, 0.32, -3.2),
-    (1416, 0.06, 0.50, -2.2),
+    (3,    0.04, 0.30, -2.2),
+    (780,  0.06, 0.34, -3.5),
+    (1512, 0.06, 0.50, -2.2),
 ]
 
 st.finish(
     PIC,
     OUT,
-    26.0,
+    28.0,
     FPS,
     bed=bed,
     cues=cues,

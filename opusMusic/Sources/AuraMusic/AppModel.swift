@@ -326,6 +326,29 @@ final class AppModel {
                 showsLyrics = true
                 isNowPlayingPresented = true
             }
+        case "promo_live":
+            let candidates = orderedSyncedCloudPlaylists + discovery.recommendedPlaylists
+            if let pl = candidates.first(where: { !$0.normalizedCoverUrl.isEmpty }) ?? candidates.first {
+                navigate(to: .remotePlaylist(pl))
+                loadRemotePlaylistIfNeeded(pl)
+            }
+            Task { @MainActor in
+                let savedVol = engine.volume
+                engine.volume = 0
+                try? await Task.sleep(nanoseconds: 2_400_000_000)
+                let songs = !discovery.dailySongs.isEmpty
+                    ? discovery.dailySongs
+                    : (!discovery.recommendedSongs.isEmpty ? discovery.recommendedSongs : allLibraryTracks)
+                if !songs.isEmpty {
+                    playContext(songs, startingAt: 0)
+                    showsLyrics = false
+                    isNowPlayingPresented = true
+                }
+                try? await Task.sleep(nanoseconds: 3_600_000_000)
+                showsLyrics = true
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                engine.volume = savedVol
+            }
         default:
             break
         }

@@ -29,6 +29,185 @@ extension AppModel {
             log("stage home playlists=\(library.playlists.count)")
             try? await Task.sleep(nanoseconds: 10_000_000_000)
 
+        case "promo_record":
+            let outDir = ProcessInfo.processInfo.environment["AURA_PROMO_OUT"] ?? "/tmp/opus-promo-rec"
+            try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
+            func cgRectString(_ window: NSWindow) -> String {
+                let f = window.frame
+                let screenH = NSScreen.screens.first?.frame.height ?? 1080
+                let cgY = Int((screenH - f.maxY).rounded())
+                return "\(Int(f.minX.rounded())),\(cgY),\(Int(f.width.rounded())),\(Int(f.height.rounded()))"
+            }
+            func snap(_ window: NSWindow, _ filename: String) async {
+                window.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+                let reqURL = URL(fileURLWithPath: outDir).appendingPathComponent(".cap_req")
+                let doneURL = URL(fileURLWithPath: outDir).appendingPathComponent(".cap_done")
+                try? FileManager.default.removeItem(at: doneURL)
+                let payload = "\(filename)|\(window.windowNumber)|\(cgRectString(window))"
+                try? payload.write(to: reqURL, atomically: true, encoding: .utf8)
+                log("promo_record snap \(payload)")
+                for _ in 0..<150 {
+                    if FileManager.default.fileExists(atPath: doneURL.path) { break }
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                }
+            }
+            func startRec(_ window: NSWindow, _ filename: String, duration: Double) {
+                window.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+                let reqURL = URL(fileURLWithPath: outDir).appendingPathComponent(".rec_req")
+                let doneURL = URL(fileURLWithPath: outDir).appendingPathComponent(".rec_done")
+                try? FileManager.default.removeItem(at: doneURL)
+                let payload = String(format: "%@|%.1f|%@", filename, duration, cgRectString(window))
+                try? payload.write(to: reqURL, atomically: true, encoding: .utf8)
+                log("promo_record rec_start \(payload)")
+            }
+            func waitRecDone() async {
+                let doneURL = URL(fileURLWithPath: outDir).appendingPathComponent(".rec_done")
+                for _ in 0..<240 {
+                    if FileManager.default.fileExists(atPath: doneURL.path) { break }
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                }
+                log("promo_record rec_done")
+            }
+            func smoothScrollDown(_ window: NSWindow, pixels: CGFloat, steps: Int = 60, stepNs: UInt64 = 38_000_000) async {
+                guard let root = window.contentView else { return }
+                let scrolls = debugSubviews(of: root).compactMap { $0 as? NSScrollView }
+                guard let target = scrolls.max(by: { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }),
+                      let doc = target.documentView else { return }
+                let startY = target.contentView.bounds.origin.y
+                let maxY = max(0, doc.bounds.height - target.contentView.bounds.height)
+                let endY = min(maxY, startY + pixels)
+                for i in 1...steps {
+                    let u = Double(i) / Double(steps)
+                    let eased = u < 0.5 ? 2.0 * u * u : 1.0 - pow(-2.0 * u + 2.0, 2.0) / 2.0
+                    let y = startY + (endY - startY) * CGFloat(eased)
+                    target.contentView.scroll(to: NSPoint(x: 0, y: y))
+                    target.reflectScrolledClipView(target.contentView)
+                    try? await Task.sleep(nanoseconds: stepNs)
+                }
+            }
+
+            var mainWin: NSWindow?
+            for _ in 0..<60 {
+                mainWin = NSApp.windows.first(where: { $0.isVisible && !($0 is NSPanel) && $0.canBecomeMain })
+                if mainWin != nil { break }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            guard let win = mainWin else {
+                log("promo_record FAILED no main window")
+                fflush(stdout)
+                NSApp.terminate(nil)
+                break
+            }
+            win.setContentSize(NSSize(width: 1360, height: 860))
+            win.center()
+            win.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            let savedVolume = engine.volume
+            engine.volume = 0 // mute in memory only — never mutate persisted settings
+            // Wait for discovery & synced cloud playlists from the user's real account
+            if discovery.recommendedPlaylists.isEmpty && discovery.recommendedSongs.isEmpty {
+                await refreshDiscoveryAsync(showFeedback: false)
+            }
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            let syncedCandidates = orderedSyncedCloudPlaylists
+            log("promo_record real_account synced=\(syncedCandidates.count) recPlaylists=\(discovery.recommendedPlaylists.count) recSongs=\(discovery.recommendedSongs.count) local=\(library.playlists.count)")
+
+            // Choose a rich playlist with a cover image (prefer user's real synced cloud playlist!)
+            let plCandidate = syncedCandidates.first(where: { !$0.normalizedCoverUrl.isEmpty && $0.trackCount >= 8 })
+                ?? syncedCandidates.first(where: { !$0.normalizedCoverUrl.isEmpty })
+                ?? discovery.recommendedPlaylists.first(where: { !$0.normalizedCoverUrl.isEmpty })
+            var trackPool: [Track] = discovery.dailySongs + discovery.recommendedSongs
+            if let pl = plCandidate {
+                loadRemotePlaylistIfNeeded(pl)
+                for _ in 0..<60 {
+                    if let d = remotePlaylistCache[pl.routeKey], !d.tracks.isEmpty {
+                        trackPool = d.tracks + trackPool
+                        break
+                    }
+                    try? await Task.sleep(nanoseconds: 150_000_000)
+                }
+            }
+            for lp in library.playlists { trackPool += lp.tracks }
+
+            // Clip 1: Home Light -> Dark -> Real Ambient Cloud Playlist + Smooth Scroll (6.5s)
+            isNowPlayingPresented = false
+            destination = .home
+            NSApp.appearance = NSAppearance(named: .aqua)
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            await snap(win, "mac_home_light.png")
+
+            startRec(win, "raw_mac_home_ambient.mov", duration: 6.5)
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            NSApp.appearance = NSAppearance(named: .darkAqua)
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            await snap(win, "mac_home_dark.png")
+            if let pl = plCandidate {
+                destination = .remotePlaylist(pl)
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                await smoothScrollDown(win, pixels: 420, steps: 50, stepNs: 40_000_000)
+                await snap(win, "mac_playlist.png")
+            }
+            await waitRecDone()
+
+            // Pick a live track with word-timed AMLL lyrics
+            var chosenTrack: Track?
+            for candidate in trackPool.prefix(10) {
+                playContext([candidate], startingAt: 0)
+                await waitForResolution()
+                await waitForLyrics()
+                let lineCount = lyrics?.lines.count ?? 0
+                let hasWords = lyrics?.lines.contains(where: { $0.words.count >= 2 }) ?? false
+                log("promo_record candidate=\(candidate.title) lines=\(lineCount) hasWords=\(hasWords) resolved=\(resolved != nil)")
+                if resolved != nil && lineCount >= 10 && hasWords {
+                    chosenTrack = candidate
+                    break
+                }
+                if chosenTrack == nil && resolved != nil && lineCount >= 6 {
+                    chosenTrack = candidate
+                }
+            }
+
+            if let _ = chosenTrack {
+                let startSec: Double
+                if let lines = lyrics?.lines, lines.count > 6 {
+                    startSec = lines[lines.count / 3].timeSeconds
+                } else {
+                    startSec = max(12.0, engine.duration * 0.28)
+                }
+                engine.volume = 0
+                engine.seek(to: startSec)
+                showsLyrics = true
+                isNowPlayingPresented = true
+                try? await Task.sleep(nanoseconds: 1_800_000_000)
+                engine.play()
+                try? await Task.sleep(nanoseconds: 600_000_000)
+
+                // Clip 2: Live 60fps AMLL word-by-word lyrics (7.0s)
+                startRec(win, "raw_mac_amll_live.mov", duration: 7.0)
+                try? await Task.sleep(nanoseconds: 2_800_000_000)
+                await snap(win, "mac_lyrics.png")
+                await waitRecDone()
+
+                // Clip 3: Live transition Lyrics -> Vinyl Mode + spinning disc & live beat ripples (6.5s)
+                startRec(win, "raw_mac_vinyl_ripples.mov", duration: 6.5)
+                try? await Task.sleep(nanoseconds: 700_000_000)
+                showsLyrics = false
+                try? await Task.sleep(nanoseconds: 2_600_000_000)
+                await snap(win, "mac_vinyl.png")
+                await waitRecDone()
+            } else {
+                log("promo_record WARNING no resolved lyric track found")
+            }
+
+            pause()
+            engine.volume = savedVolume
+            NSApp.appearance = nil
+            log("promo_record DONE")
+            fflush(stdout)
+            NSApp.terminate(nil)
+
         case "promo_capture":
             let outDir = ProcessInfo.processInfo.environment["AURA_PROMO_OUT"] ?? "/tmp/opus-promo-mac/shots"
             try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)

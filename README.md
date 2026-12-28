@@ -38,7 +38,7 @@
     <img src="docs/media/video-poster.png" alt="点击观看 Opus 1080p 60fps 完整宣传片（含原创配乐）" width="92%" />
   </a>
   <br />
-  <sub>点击海报观看完整 <strong>26 秒 · 1080p · 60 fps</strong> 宣传片（含原创 118 BPM 配乐与拟真音效，−14.4 LUFS 母带响度）· <a href="promo/CREDITS.md">制作与素材说明</a></sub>
+  <sub>点击海报观看完整 <strong>28 秒 · 1080p · 60 fps</strong> 实录动效宣传片（含真实账号录屏、文字跳跃、水墨转移与原创 118 BPM 配乐，−14.5 LUFS 母带响度）· <a href="promo/CREDITS.md">制作与素材说明</a></sub>
 </p>
 
 ---

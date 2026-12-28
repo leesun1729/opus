@@ -15,7 +15,7 @@ import wave
 import numpy as np
 
 SR = 48000
-DUR = 26.0
+DUR = 28.0
 N = int(SR * DUR)
 BPM = 118.0
 BEAT = 60.0 / BPM  # ~0.50847 s
@@ -211,34 +211,34 @@ def build_score():
         ([51, 55, 58, 60, 65], 39, [58, 60, 65, 70]),  # Eb6/9
     ]
 
-    num_bars = int(math.ceil(23.6 / BAR))
+    num_bars = int(math.ceil(25.2 / BAR))
     for bar_i in range(num_bars):
         t0 = bar_i * BAR
-        if t0 >= 23.4:
+        if t0 >= 25.0:
             break
         notes, bass_midi, arp_notes = chords[bar_i % len(chords)]
 
-        # Energy arc matching the 7 visual beats
+        # Energy arc matching the 7 visual beats (with dramatic half-bar rest at 12.6-13.0s)
         if t0 < 3.0:
-            pad_gain, arp_gain, kick_on, clap_on, hat_on = 0.22, 0.10, False, False, False
-        elif t0 < 7.6:
-            pad_gain, arp_gain, kick_on, clap_on, hat_on = 0.30, 0.13, True, True, True
-        elif t0 < 12.1:
-            pad_gain, arp_gain, kick_on, clap_on, hat_on = 0.32, 0.16, True, True, True
-        elif t0 < 16.2:
-            pad_gain, arp_gain, kick_on, clap_on, hat_on = 0.34, 0.15, True, True, True
-        elif t0 < 20.6:
-            pad_gain, arp_gain, kick_on, clap_on, hat_on = 0.36, 0.17, True, True, True
+            pad_gain, arp_gain, kick_on, clap_on, hat_on = 0.22, 0.11, False, False, False
+        elif t0 < 8.0:
+            pad_gain, arp_gain, kick_on, clap_on, hat_on = 0.30, 0.14, True, True, True
+        elif t0 < 12.6:
+            pad_gain, arp_gain, kick_on, clap_on, hat_on = 0.32, 0.17, True, True, True
+        elif t0 < 17.6:
+            pad_gain, arp_gain, kick_on, clap_on, hat_on = 0.35, 0.16, True, True, True
+        elif t0 < 22.4:
+            pad_gain, arp_gain, kick_on, clap_on, hat_on = 0.36, 0.18, True, True, True
         else:
-            pad_gain, arp_gain, kick_on, clap_on, hat_on = 0.28, 0.14, True, False, True
+            pad_gain, arp_gain, kick_on, clap_on, hat_on = 0.29, 0.14, True, False, True
 
-        chord_dur = min(BAR * 1.04, 23.6 - t0)
+        chord_dur = min(BAR * 1.04, 25.2 - t0)
         add_note_pad(pad_l, pad_r, t0, chord_dur, notes, pad_gain)
 
         # Warm pulsing sub bass on beats
         for b in range(4):
             tb = t0 + b * BEAT
-            if tb >= 23.2:
+            if tb >= 24.8:
                 break
             bass_dur = BEAT * (0.95 if b == 0 else 0.72)
             bg = 0.28 if t0 < 3.0 else 0.42
@@ -248,7 +248,7 @@ def build_score():
         step = BEAT * 0.5
         for s in range(8):
             ts = t0 + s * step
-            if ts >= 23.4:
+            if ts >= 25.0:
                 break
             m = arp_notes[(s + (bar_i % 2)) % len(arp_notes)] + (12 if s in (5, 7) else 0)
             pan = -0.5 + 1.0 * (s / 7.0)
@@ -256,23 +256,22 @@ def build_score():
 
         # Kick / clap / hi-hat groove
         if t0 < 3.0:
-            # Intimate opening pulse on beats 1 and 3
             for b in (0, 2):
                 add_kick(drum_l, drum_r, t0 + b * BEAT, gain=0.40)
         if kick_on:
             for b in range(4):
                 tk = t0 + b * BEAT
-                if tk < 23.2:
+                if tk < 24.8:
                     add_kick(drum_l, drum_r, tk, gain=0.62 if b in (0, 2) else 0.56)
         if clap_on:
             for b in (1, 3):
                 tc = t0 + b * BEAT
-                if tc < 23.1:
+                if tc < 24.7:
                     add_clap(drum_l, drum_r, tc, gain=0.14, rng=rng)
         if hat_on:
             for s in range(8):
                 th = t0 + s * (BEAT * 0.5)
-                if th < 23.2:
+                if th < 24.8:
                     is_off = (s % 2 == 1)
                     add_hat(
                         drum_l,
@@ -284,19 +283,27 @@ def build_score():
                         rng=rng,
                     )
 
-    # Final resolving Abmaj9 chord & airy bell tail at 23.60 s (fades smoothly to silence by 25.95 s)
-    t_end = 23.60
-    add_note_pad(pad_l, pad_r, t_end, 2.20, [44, 56, 60, 63, 67, 70], 0.34, detune_c=4.0, pan_spread=0.55)
-    add_pluck(arp_l, arp_r, t_end, 2.10, 75, 0.22, pan=-0.2)
-    add_pluck(arp_l, arp_r, t_end + 0.07, 2.05, 79, 0.18, pan=0.2)
-    add_kick(drum_l, drum_r, t_end, gain=0.52)
+    # Half-bar musical drop/rest at 12.55-13.00s right before the Ink Particle Transfer & Vinyl beat hit
+    drop_i0, drop_i1 = int(12.55 * SR), int(12.98 * SR)
+    ramp_dn = np.linspace(1.0, 0.14, int(0.14 * SR))
+    drop_env = np.full(drop_i1 - drop_i0, 0.14)
+    drop_env[:len(ramp_dn)] = ramp_dn
+    for buf in (pad_l, pad_r, arp_l, arp_r, bass_l, bass_r, drum_l, drum_r):
+        buf[drop_i0:drop_i1] *= drop_env
+
+    # Final resolving Abmaj9 chord & airy bell tail at 25.20 s (fades smoothly to silence by 27.94 s)
+    t_end = 25.20
+    add_note_pad(pad_l, pad_r, t_end, 2.50, [44, 56, 60, 63, 67, 70], 0.34, detune_c=4.0, pan_spread=0.55)
+    add_pluck(arp_l, arp_r, t_end, 2.20, 75, 0.22, pan=-0.2)
+    add_pluck(arp_l, arp_r, t_end + 0.07, 2.15, 79, 0.18, pan=0.2)
+    add_kick(drum_l, drum_r, t_end, gain=0.54)
 
     # Gentle sidechain ducking on pad & bass aligned to kick grid
     sc = np.ones(N)
     t_all = np.arange(N) / SR
-    for bi in range(int(23.6 / BEAT) + 1):
+    for bi in range(int(25.2 / BEAT) + 1):
         tk = bi * BEAT
-        if tk > 23.4:
+        if tk > 25.0:
             break
         i0 = int(tk * SR)
         i1 = min(N, int((tk + 0.28) * SR))
@@ -317,9 +324,9 @@ def build_score():
     mix_l = pad_l + arp_l + bass_l + drum_l
     mix_r = pad_r + arp_r + bass_r + drum_r
 
-    # Clean head fade-in and tail fade-out to true silence by 25.95 s
+    # Clean head fade-in and tail fade-out to true silence by 27.94 s
     fade_in = np.minimum(1.0, t_all / 0.06)
-    fade_out = np.clip((25.94 - t_all) / 0.55, 0.0, 1.0) ** 1.6
+    fade_out = np.clip((27.94 - t_all) / 0.58, 0.0, 1.0) ** 1.6
     mix_l *= fade_in * fade_out
     mix_r *= fade_in * fade_out
 
@@ -386,7 +393,39 @@ def build_foley():
     l = (n1 * 0.45 + n2 * 0.32 + n3 * 0.24) * att
     r = (n1 * 0.42 + n2 * 0.36 + n3 * 0.26) * att
     write_wav(os.path.join(OUT_DIR, "fx_mark_chime.wav"), np.stack([l * 0.75, r * 0.75], axis=-1))
-    print("wrote 5 foley WAVs")
+
+    # 6) fx_ink_swish.wav — wet brush/ink bloom sweep
+    d = 0.72
+    n = int(SR * d)
+    t = np.arange(n) / SR
+    env = np.sin(math.pi * np.clip(t / d, 0, 1)) ** 1.7
+    grain = smooth_hp_fast(smooth_lp_fast(rng.standard_normal(n), 3400.0), 380.0)
+    tone = np.sin(2 * math.pi * (240.0 + 480.0 * (t / d)) * t) * 0.14
+    pan = np.linspace(-0.6, 0.6, n)
+    l = (grain * 0.95 + tone) * env * np.sqrt(0.5 * (1.0 - pan))
+    r = (np.roll(grain, 28) * 0.95 + tone) * env * np.sqrt(0.5 * (1.0 + pan))
+    write_wav(os.path.join(OUT_DIR, "fx_ink_swish.wav"), np.stack([l * 0.78, r * 0.78], axis=-1))
+
+    # 7) fx_type_pop.wav — tactile soft pop for jumping letters
+    d = 0.14
+    n = int(SR * d)
+    t = np.arange(n) / SR
+    f = 320.0 + 520.0 * np.exp(-t / 0.018)
+    ph = 2 * math.pi * np.cumsum(f) / SR
+    sig = np.sin(ph) * np.exp(-t / 0.028) * (1.0 - np.exp(-t / 0.002))
+    write_wav(os.path.join(OUT_DIR, "fx_type_pop.wav"), np.stack([sig * 0.68, sig * 0.68], axis=-1))
+
+    # 8) fx_band_slice.wav — crisp air slice for moving bands
+    d = 0.32
+    n = int(SR * d)
+    t = np.arange(n) / SR
+    env = np.sin(math.pi * np.clip(t / d, 0, 1)) ** 2.4
+    raw = smooth_hp_fast(smooth_lp_fast(rng.standard_normal(n), 5200.0), 820.0)
+    pan = np.linspace(0.7, -0.7, n)
+    l = raw * env * np.sqrt(0.5 * (1.0 - pan))
+    r = raw * env * np.sqrt(0.5 * (1.0 + pan))
+    write_wav(os.path.join(OUT_DIR, "fx_band_slice.wav"), np.stack([l * 0.72, r * 0.72], axis=-1))
+    print("wrote 8 foley WAVs")
 
 
 if __name__ == "__main__":

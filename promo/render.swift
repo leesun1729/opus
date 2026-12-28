@@ -764,13 +764,13 @@ func renderStills(a: Assets, mediaDir: String) {
         }
     }
 
-    // 2) ios-trio.png (2200 x 1320) — clean curated Trio (Daily Mix, Now Playing, Playlist)
+    // 2) ios-trio.png (2200 x 1320) — clean real-account Trio (Daily Mix, Borderless Now Playing, Live Lyrics)
     do {
         let cw = 2200, ch = 1320
         let ctx = makeCtx(cw, ch)
         drawImageFill(ctx, img: a.bgCool, in: CGRect(x: 0, y: 0, width: cw, height: ch), alpha: 1.0)
         drawPhoneFrame(ctx, img: a.iosDaily, centerX: 500, centerY: 635, screenWidth: 420, angleRad: -0.055)
-        drawPhoneFrame(ctx, img: a.iosPlaylist, centerX: 1700, centerY: 635, screenWidth: 420, angleRad: 0.055)
+        drawPhoneFrame(ctx, img: a.iosLyrics, centerX: 1700, centerY: 635, screenWidth: 420, angleRad: 0.055)
         drawPhoneFrame(ctx, img: a.iosNowPlaying, centerX: 1100, centerY: 660, screenWidth: 470, angleRad: 0.0)
         if let out = ctx.makeImage() {
             savePNG(out, to: "\(mediaDir)/ios-trio.png")
@@ -831,7 +831,7 @@ func renderStills(a: Assets, mediaDir: String) {
         ctx.fillPath()
 
         drawTextCentered(ctx, "Watch the Opus Launch Film", centerX: 960, centerY: 416, size: 44, weight: .semibold, alpha: 1.0, tracking: -0.02)
-        drawTextCentered(ctx, "1080p · 60 fps · 0:26 · Original Score", centerX: 960, centerY: 366, size: 24, weight: .regular, color: CGColor(red: 1, green: 1, blue: 1, alpha: 0.78), alpha: 1.0)
+        drawTextCentered(ctx, "1080p · 60 fps · 0:28 · Live Capture · Kinetic Type & Ink VFX", centerX: 960, centerY: 366, size: 24, weight: .regular, color: CGColor(red: 1, green: 1, blue: 1, alpha: 0.78), alpha: 1.0)
 
         if let out = ctx.makeImage() {
             savePNG(out, to: "\(mediaDir)/video-poster.png")

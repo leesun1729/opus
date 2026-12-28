@@ -6,13 +6,13 @@ OUT="$ROOT/docs/media"
 TMP="$ROOT/promo/work/gif_tmp"
 mkdir -p "$OUT" "$TMP"
 
-# 1) demo-launch.gif (~7.2s highlight montage) — target < 5.5 MB
-LAUNCH_FILTER="[0:v]trim=start=0.5:end=1.7,setpts=PTS-STARTPTS[a];\
-[0:v]trim=start=4.4:end=5.7,setpts=PTS-STARTPTS[b];\
-[0:v]trim=start=8.8:end=10.1,setpts=PTS-STARTPTS[c];\
-[0:v]trim=start=12.9:end=14.2,setpts=PTS-STARTPTS[d];\
-[0:v]trim=start=17.0:end=18.3,setpts=PTS-STARTPTS[e];\
-[0:v]trim=start=24.3:end=25.2,setpts=PTS-STARTPTS[f];\
+# 1) demo-launch.gif (~7.2s highlight montage from Cinetic 3.1.0 live-capture launch film) — target < 5.5 MB
+LAUNCH_FILTER="[0:v]trim=start=0.4:end=1.6,setpts=PTS-STARTPTS[a];\
+[0:v]trim=start=3.4:end=4.7,setpts=PTS-STARTPTS[b];\
+[0:v]trim=start=8.2:end=9.5,setpts=PTS-STARTPTS[c];\
+[0:v]trim=start=13.0:end=14.3,setpts=PTS-STARTPTS[d];\
+[0:v]trim=start=18.2:end=19.4,setpts=PTS-STARTPTS[e];\
+[0:v]trim=start=26.2:end=27.1,setpts=PTS-STARTPTS[f];\
 [a][b][c][d][e][f]concat=n=6:v=1:a=0,fps=10,scale=600:-1:flags=lanczos[cat]"
 
 ffmpeg -y -hide_banner -loglevel error -i "$SRC" \
@@ -23,8 +23,8 @@ ffmpeg -y -hide_banner -loglevel error -i "$SRC" -i "$TMP/launch_pal.png" \
   -filter_complex "${LAUNCH_FILTER};[cat][1:v]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle" \
   "$OUT/demo-launch.gif"
 
-# 2) demo-lyrics-vinyl.gif (~4.6s AMLL lyrics -> Vinyl beat ripples) — target < 3.5 MB
-LV_FILTER="[0:v]trim=start=10.9:end=15.5,setpts=PTS-STARTPTS,fps=10,scale=560:-1:flags=lanczos[lv]"
+# 2) demo-lyrics-vinyl.gif (~4.6s real live AMLL lyrics -> Ink Transfer / Open-a-Seam -> live Vinyl ripples) — target < 3.5 MB
+LV_FILTER="[0:v]trim=start=11.4:end=16.0,setpts=PTS-STARTPTS,fps=10,scale=560:-1:flags=lanczos[lv]"
 
 ffmpeg -y -hide_banner -loglevel error -i "$SRC" \
   -filter_complex "${LV_FILTER};[lv]palettegen=max_colors=64:stats_mode=diff[p]" \
