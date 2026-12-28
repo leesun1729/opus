@@ -9,7 +9,7 @@ mkdir -p "$OUT" "$TMP"
 # 1) demo-launch.gif (~7.2s highlight montage from Cinetic 3.1.0 live-capture launch film) — target < 5.5 MB
 LAUNCH_FILTER="[0:v]trim=start=0.4:end=1.6,setpts=PTS-STARTPTS[a];\
 [0:v]trim=start=3.4:end=4.7,setpts=PTS-STARTPTS[b];\
-[0:v]trim=start=8.2:end=9.5,setpts=PTS-STARTPTS[c];\
+[0:v]trim=start=9.6:end=11.8,setpts=PTS-STARTPTS[c];\
 [0:v]trim=start=13.0:end=14.3,setpts=PTS-STARTPTS[d];\
 [0:v]trim=start=18.2:end=19.4,setpts=PTS-STARTPTS[e];\
 [0:v]trim=start=26.2:end=27.1,setpts=PTS-STARTPTS[f];\
@@ -24,7 +24,7 @@ ffmpeg -y -hide_banner -loglevel error -i "$SRC" -i "$TMP/launch_pal.png" \
   "$OUT/demo-launch.gif"
 
 # 2) demo-lyrics-vinyl.gif (~4.6s real live AMLL lyrics -> Ink Transfer / Open-a-Seam -> live Vinyl ripples) — target < 3.5 MB
-LV_FILTER="[0:v]trim=start=11.4:end=16.0,setpts=PTS-STARTPTS,fps=10,scale=560:-1:flags=lanczos[lv]"
+LV_FILTER="[0:v]trim=start=9.4:end=15.0,setpts=PTS-STARTPTS,fps=10,scale=560:-1:flags=lanczos[lv]"
 
 ffmpeg -y -hide_banner -loglevel error -i "$SRC" \
   -filter_complex "${LV_FILTER};[lv]palettegen=max_colors=64:stats_mode=diff[p]" \

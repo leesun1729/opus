@@ -22,14 +22,18 @@ for p in (CAP_REQ, CAP_DONE, REC_REQ, REC_DONE, LOG):
         os.remove(p)
 
 # Do NOT override AURA_DATA_DIR or AURA_PREFS_SUITE — uses the user's real logged-in account & synced playlists.
-proc = subprocess.Popen([
+ONLY_AMLL = os.environ.get("AURA_PROMO_ONLY_AMLL") == "1"
+open_cmd = [
     "open", "-n", "-W",
     "--stdout", LOG, "--stderr", LOG,
     "--env", "AURA_DEMO=promo_record",
     "--env", f"AURA_PROMO_OUT={OUT}",
     "--env", "AURA_WINDOW_SIZE=1360x860",
-    os.path.join(ROOT, "dist/Opus.app"),
-])
+]
+if ONLY_AMLL:
+    open_cmd += ["--env", "AURA_PROMO_ONLY_AMLL=1"]
+open_cmd.append(os.path.join(ROOT, "dist/Opus.app"))
+proc = subprocess.Popen(open_cmd)
 
 rec_proc = None
 rec_name = None
@@ -88,11 +92,12 @@ if os.path.exists(LOG):
     print(open(LOG, "r", encoding="utf-8", errors="replace").read())
 
 # Normalize each recorded .mov to clean CFR 60fps 1360x860 SDR H.264 MP4
-for raw_name, clean_name in [
+pairs = [("raw_mac_amll_live.mov", "mac_amll_live.mp4")] if ONLY_AMLL else [
     ("raw_mac_home_ambient.mov", "mac_home_ambient.mp4"),
     ("raw_mac_amll_live.mov", "mac_amll_live.mp4"),
     ("raw_mac_vinyl_ripples.mov", "mac_vinyl_ripples.mp4"),
-]:
+]
+for raw_name, clean_name in pairs:
     src = os.path.join(CLIPS, raw_name)
     dst = os.path.join(CLIPS, clean_name)
     if not os.path.exists(src) or os.path.getsize(src) < 10000:

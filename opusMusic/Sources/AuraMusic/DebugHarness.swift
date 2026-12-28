@@ -131,72 +131,110 @@ extension AppModel {
             }
             for lp in library.playlists { trackPool += lp.tracks }
 
-            // Clip 1: Home Light -> Dark -> Real Ambient Cloud Playlist + Smooth Scroll (6.5s)
-            isNowPlayingPresented = false
-            destination = .home
-            NSApp.appearance = NSAppearance(named: .aqua)
-            try? await Task.sleep(nanoseconds: 2_200_000_000)
-            await snap(win, "mac_home_light.png")
+            let onlyAMLL = ProcessInfo.processInfo.environment["AURA_PROMO_ONLY_AMLL"] == "1"
+            if !onlyAMLL {
+                // Clip 1: Home Light -> Dark -> Real Ambient Cloud Playlist + Smooth Scroll (6.5s)
+                isNowPlayingPresented = false
+                destination = .home
+                NSApp.appearance = NSAppearance(named: .aqua)
+                try? await Task.sleep(nanoseconds: 2_200_000_000)
+                await snap(win, "mac_home_light.png")
 
-            startRec(win, "raw_mac_home_ambient.mov", duration: 6.5)
-            try? await Task.sleep(nanoseconds: 1_200_000_000)
-            NSApp.appearance = NSAppearance(named: .darkAqua)
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            await snap(win, "mac_home_dark.png")
-            if let pl = plCandidate {
-                destination = .remotePlaylist(pl)
+                CGWarpMouseCursorPosition(CGPoint(x: 8, y: 8))
+                startRec(win, "raw_mac_home_ambient.mov", duration: 6.5)
                 try? await Task.sleep(nanoseconds: 1_200_000_000)
-                await smoothScrollDown(win, pixels: 420, steps: 50, stepNs: 40_000_000)
-                await snap(win, "mac_playlist.png")
+                NSApp.appearance = NSAppearance(named: .darkAqua)
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                await snap(win, "mac_home_dark.png")
+                if let pl = plCandidate {
+                    destination = .remotePlaylist(pl)
+                    try? await Task.sleep(nanoseconds: 1_200_000_000)
+                    await smoothScrollDown(win, pixels: 420, steps: 50, stepNs: 40_000_000)
+                    await snap(win, "mac_playlist.png")
+                }
+                await waitRecDone()
             }
-            await waitRecDone()
 
-            // Pick a live track with word-timed AMLL lyrics
+            // Pick a live track with word-timed AMLL lyrics (prefer dense chorus lines!)
             var chosenTrack: Track?
+            var chosenStartSec: Double?
             for candidate in trackPool.prefix(10) {
                 playContext([candidate], startingAt: 0)
                 await waitForResolution()
                 await waitForLyrics()
-                let lineCount = lyrics?.lines.count ?? 0
-                let hasWords = lyrics?.lines.contains(where: { $0.words.count >= 2 }) ?? false
-                log("promo_record candidate=\(candidate.title) lines=\(lineCount) hasWords=\(hasWords) resolved=\(resolved != nil)")
+                let lines = lyrics?.lines ?? []
+                let lineCount = lines.count
+                let hasWords = lines.contains(where: { $0.words.count >= 6 })
+                log("promo_record candidate=\(candidate.title) lines=\(lineCount) hasDenseWords=\(hasWords) resolved=\(resolved != nil)")
                 if resolved != nil && lineCount >= 10 && hasWords {
-                    chosenTrack = candidate
-                    break
-                }
-                if chosenTrack == nil && resolved != nil && lineCount >= 6 {
-                    chosenTrack = candidate
+                    // Search for the densest consecutive 3-line chorus window
+                    var bestK: Int?
+                    var bestScore = Double.greatestFiniteMagnitude
+                    for k in 0..<(lines.count - 3) {
+                        let a = lines[k], b = lines[k + 1], c = lines[k + 2]
+                        let okLen = a.text.trimmingCharacters(in: .whitespacesAndNewlines).count >= 6
+                            && b.text.trimmingCharacters(in: .whitespacesAndNewlines).count >= 6
+                            && c.text.trimmingCharacters(in: .whitespacesAndNewlines).count >= 6
+                        let okWords = a.words.count >= 6 && b.words.count >= 6 && c.words.count >= 6
+                        let span = c.timeSeconds - a.timeSeconds
+                        if okLen && okWords && span >= 3.0 && span <= 9.5 {
+                            let earlyPenalty = a.timeSeconds < 15.0 ? 10.0 : 0.0
+                            let score = span + earlyPenalty
+                            if score < bestScore {
+                                bestScore = score
+                                bestK = k
+                            }
+                        }
+                    }
+                    if let k = bestK {
+                        chosenTrack = candidate
+                        chosenStartSec = max(0, lines[k].timeSeconds - 0.35)
+                        log("promo_record picked_chorus k=\(k) t0=\(String(format: "%.2f", lines[k].timeSeconds)) span=\(String(format: "%.2f", lines[k+2].timeSeconds - lines[k].timeSeconds)) l0=\(lines[k].text) | l1=\(lines[k+1].text) | l2=\(lines[k+2].text)")
+                        break
+                    }
+                    if chosenTrack == nil {
+                        chosenTrack = candidate
+                    }
                 }
             }
 
             if let _ = chosenTrack {
                 let startSec: Double
-                if let lines = lyrics?.lines, lines.count > 6 {
-                    startSec = lines[lines.count / 3].timeSeconds
+                if let picked = chosenStartSec {
+                    startSec = picked
+                } else if let lines = lyrics?.lines, let rich = lines.first(where: { $0.words.count >= 6 && $0.timeSeconds >= 15.0 }) {
+                    startSec = max(0, rich.timeSeconds - 0.35)
                 } else {
                     startSec = max(12.0, engine.duration * 0.28)
                 }
                 engine.volume = 0
-                engine.seek(to: startSec)
                 showsLyrics = true
                 isNowPlayingPresented = true
-                try? await Task.sleep(nanoseconds: 1_800_000_000)
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                engine.seek(to: startSec)
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
                 engine.play()
-                try? await Task.sleep(nanoseconds: 600_000_000)
+                try? await Task.sleep(nanoseconds: 350_000_000)
 
-                // Clip 2: Live 60fps AMLL word-by-word lyrics (7.0s)
-                startRec(win, "raw_mac_amll_live.mov", duration: 7.0)
+                // Move cursor outside the recorded window rect so no stray arrow appears
+                CGWarpMouseCursorPosition(CGPoint(x: 8, y: 8))
+
+                // Clip 2: Live 60fps AMLL word-by-word lyrics (8.0s)
+                startRec(win, "raw_mac_amll_live.mov", duration: 8.0)
                 try? await Task.sleep(nanoseconds: 2_800_000_000)
                 await snap(win, "mac_lyrics.png")
                 await waitRecDone()
 
-                // Clip 3: Live transition Lyrics -> Vinyl Mode + spinning disc & live beat ripples (6.5s)
-                startRec(win, "raw_mac_vinyl_ripples.mov", duration: 6.5)
-                try? await Task.sleep(nanoseconds: 700_000_000)
-                showsLyrics = false
-                try? await Task.sleep(nanoseconds: 2_600_000_000)
-                await snap(win, "mac_vinyl.png")
-                await waitRecDone()
+                if !onlyAMLL {
+                    // Clip 3: Live transition Lyrics -> Vinyl Mode + spinning disc & live beat ripples (6.5s)
+                    CGWarpMouseCursorPosition(CGPoint(x: 8, y: 8))
+                    startRec(win, "raw_mac_vinyl_ripples.mov", duration: 6.5)
+                    try? await Task.sleep(nanoseconds: 700_000_000)
+                    showsLyrics = false
+                    try? await Task.sleep(nanoseconds: 2_600_000_000)
+                    await snap(win, "mac_vinyl.png")
+                    await waitRecDone()
+                }
             } else {
                 log("promo_record WARNING no resolved lyric track found")
             }

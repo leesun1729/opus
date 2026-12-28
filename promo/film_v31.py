@@ -602,20 +602,51 @@ def main():
             if i == 479:
                 plate_b2_end = rgb.copy()
 
-        # ---- BEAT 3: 8.00 - 13.00 s (frames 480..779) — Moving Bands -> Live 60fps AMLL Lyrics + Wave Type ----
+        # ---- BEAT 3: 8.00 - 13.00 s (frames 480..779) — Moving Bands -> Live 60fps AMLL Lyrics Spotlight + Wave Type ----
         elif i < 780:
             t_l = (i - 480) / float(FPS)
             surf = sk.Surface(W, H)
             c = surf.getCanvas()
             c.drawImage(numpy_to_skia(bg_jade), 0, 0)
+
+            # Frame 8.00-9.35s: full macOS window for album+lyrics context
+            # Frame 9.35-10.35s (right at 10s!): magnify & pan into the right-hand AMLL word-by-word lyrics!
+            # Frame 12.30-13.00s: gently ease back to center for Beat 4's fx.split transition
             p_in = ease_out_quint(prog(t_l, 0.0, 0.55))
-            draw_rounded_window(
-                c,
-                clip_amll.at(min(6.9, t_l * 1.15 + 0.35)),
-                960, 566 + mix(20, 0, p_in),
-                mix(1230, 1315, ease_out_cubic(prog(t_l, 0.0, 5.0))),
-                radius=22,
+            p_zoom_in = ease_in_out_cubic(prog(t_l, 1.25, 2.20))
+            p_zoom_out = ease_in_out_cubic(prog(t_l, 4.25, 5.00))
+            z_amt = p_zoom_in * (1.0 - p_zoom_out)
+
+            frame_rgb_live = clip_amll.at(min(7.8, t_l * 1.05 + 0.45))
+            # Outer clipped rounded studio viewport (keeps headline at y=96 completely unobstructed!)
+            vp_w = mix(1235, 1360, z_amt)
+            vp_h = vp_w * (860.0 / 1360.0)
+            vp_h = min(820.0, vp_h)
+            vp_cy = 566 + mix(20, 0, p_in)
+            vp_rect = sk.Rect.MakeXYWH(960 - vp_w * 0.5, vp_cy - vp_h * 0.5, vp_w, vp_h)
+            vp_rrect = sk.RRect.MakeRectXY(vp_rect, 22, 22)
+
+            # Drop shadow behind studio viewport
+            sh = sk.Paint(AntiAlias=True, Color=sk.ColorSetARGB(150, 0, 0, 0))
+            sh.setMaskFilter(sk.MaskFilter.MakeBlur(sk.kNormal_BlurStyle, 28.0))
+            c.drawRRect(sk.RRect.MakeRectXY(vp_rect.makeOffset(0, 18), 22, 22), sh)
+
+            # Inside viewport: magnify from full width (vp_w) to 1780px and pan slightly left to center AMLL lyrics!
+            inner_w = mix(vp_w, 1780.0, z_amt)
+            inner_h = inner_w * (860.0 / 1360.0)
+            inner_cx = mix(960.0, 690.0, z_amt)
+            inner_rect = sk.Rect.MakeXYWH(inner_cx - inner_w * 0.5, vp_cy - inner_h * 0.5, inner_w, inner_h)
+
+            c.save()
+            c.clipRRect(vp_rrect, doAntiAlias=True)
+            c.drawImageRect(
+                numpy_to_skia(frame_rgb_live),
+                inner_rect,
+                sk.SamplingOptions(sk.FilterMode.kLinear, sk.MipmapMode.kLinear),
             )
+            c.restore()
+            # Crisp glass rim
+            c.drawRRect(vp_rrect, sk.Paint(AntiAlias=True, Style=sk.Paint.kStroke_Style, StrokeWidth=1.6, Color=sk.ColorSetARGB(68, 255, 255, 255)))
 
             # Audio-driven wave typography ("Every word, alive.") riding the real 118 BPM score!
             env_a = float(audio_load.at(t))
