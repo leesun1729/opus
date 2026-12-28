@@ -29,6 +29,129 @@ extension AppModel {
             log("stage home playlists=\(library.playlists.count)")
             try? await Task.sleep(nanoseconds: 10_000_000_000)
 
+        case "promo_capture":
+            let outDir = ProcessInfo.processInfo.environment["AURA_PROMO_OUT"] ?? "/tmp/opus-promo-mac/shots"
+            try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
+            func snap(_ window: NSWindow, _ filename: String) async {
+                window.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+                let winNum = window.windowNumber
+                let f = window.frame
+                let screenH = NSScreen.screens.first?.frame.height ?? 1080
+                let cgY = Int((screenH - f.maxY).rounded())
+                let rectStr = "\(Int(f.minX.rounded())),\(cgY),\(Int(f.width.rounded())),\(Int(f.height.rounded()))"
+                let reqURL = URL(fileURLWithPath: outDir).appendingPathComponent(".cap_req")
+                let doneURL = URL(fileURLWithPath: outDir).appendingPathComponent(".cap_done")
+                try? FileManager.default.removeItem(at: doneURL)
+                let payload = "\(filename)|\(winNum)|\(rectStr)"
+                try? payload.write(to: reqURL, atomically: true, encoding: .utf8)
+                log("promo_capture request \(payload)")
+                for _ in 0..<150 {
+                    if FileManager.default.fileExists(atPath: doneURL.path) { break }
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                }
+                let path = URL(fileURLWithPath: outDir).appendingPathComponent(filename).path
+                let exists = FileManager.default.fileExists(atPath: path)
+                let size = ((try? FileManager.default.attributesOfItem(atPath: path)[.size]) as? Int) ?? 0
+                log("promo_capture \(filename) ok=\(exists) bytes=\(size)")
+            }
+            var mainWin: NSWindow?
+            for _ in 0..<40 {
+                mainWin = NSApp.windows.first(where: { $0.isVisible && !($0 is NSPanel) && $0.canBecomeMain })
+                if mainWin != nil { break }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            guard let win = mainWin else {
+                log("promo_capture FAILED no main window")
+                fflush(stdout)
+                NSApp.terminate(nil)
+                break
+            }
+            win.setContentSize(NSSize(width: 1360, height: 860))
+            win.center()
+            win.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            engine.volume = 0
+            settings.playbackVolume = 0
+            if discovery.recommendedPlaylists.isEmpty && discovery.recommendedSongs.isEmpty {
+                await refreshDiscoveryAsync(showFeedback: false)
+            }
+            log("promo_capture discovery playlists=\(discovery.recommendedPlaylists.count) songs=\(discovery.recommendedSongs.count) daily=\(discovery.dailySongs.count)")
+
+            // 1) mac_home_light.png
+            isNowPlayingPresented = false
+            destination = .home
+            NSApp.appearance = NSAppearance(named: .aqua)
+            try? await Task.sleep(nanoseconds: 3_500_000_000)
+            await snap(win, "mac_home_light.png")
+
+            // 2) mac_home_dark.png
+            NSApp.appearance = NSAppearance(named: .darkAqua)
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            await snap(win, "mac_home_dark.png")
+
+            // 3) mac_playlist.png
+            var featuredTracks: [Track] = discovery.recommendedSongs + discovery.dailySongs
+            let playlistCandidate = discovery.recommendedPlaylists.first(where: { !$0.normalizedCoverUrl.isEmpty }) ?? discovery.recommendedPlaylists.first
+            if let pl = playlistCandidate {
+                destination = .remotePlaylist(pl)
+                loadRemotePlaylistIfNeeded(pl)
+                for _ in 0..<80 {
+                    if let detail = remotePlaylistCache[pl.routeKey], !detail.tracks.isEmpty {
+                        featuredTracks = detail.tracks + featuredTracks
+                        break
+                    }
+                    try? await Task.sleep(nanoseconds: 150_000_000)
+                }
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                await snap(win, "mac_playlist.png")
+            }
+
+            // 4) Pick a public track with good lyrics for mac_lyrics.png & mac_vinyl.png
+            var chosenTrack: Track?
+            for candidate in featuredTracks.prefix(6) {
+                playContext([candidate], startingAt: 0)
+                await waitForResolution()
+                await waitForLyrics()
+                let lineCount = lyrics?.lines.count ?? 0
+                let hasWords = lyrics?.lines.contains(where: { $0.words.count >= 2 }) ?? false
+                log("promo_capture candidate=\(candidate.title) lines=\(lineCount) hasWords=\(hasWords) resolved=\(resolved != nil)")
+                if lineCount >= 8 && hasWords {
+                    chosenTrack = candidate
+                    break
+                }
+                if chosenTrack == nil && lineCount >= 6 {
+                    chosenTrack = candidate
+                }
+            }
+            if let _ = chosenTrack {
+                let targetIdx = max(0, min((lyrics?.lines.count ?? 1) - 1, (lyrics?.lines.count ?? 1) / 3))
+                if let lines = lyrics?.lines, !lines.isEmpty {
+                    let t = lines[targetIdx].timeSeconds + 0.45
+                    engine.seek(to: t)
+                } else {
+                    engine.seek(to: max(1, engine.duration * 0.32))
+                }
+                showsLyrics = true
+                isNowPlayingPresented = true
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                await snap(win, "mac_lyrics.png")
+
+                // 5) mac_vinyl.png
+                showsLyrics = false
+                isNowPlayingPresented = true
+                try? await Task.sleep(nanoseconds: 2_200_000_000)
+                await snap(win, "mac_vinyl.png")
+            } else {
+                log("promo_capture WARNING no lyric track found")
+            }
+
+            pause()
+            NSApp.appearance = nil
+            log("promo_capture DONE")
+            fflush(stdout)
+            NSApp.terminate(nil)
+
         case "nowplaying":
             guard let playlist = library.playlists.first, !playlist.tracks.isEmpty else { return log("no playlist") }
             playPlaylist(playlist, startingAt: 0)

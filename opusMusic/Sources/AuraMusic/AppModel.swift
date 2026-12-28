@@ -317,6 +317,15 @@ final class AppModel {
                 showsLyrics = false
                 isNowPlayingPresented = true
             }
+        case "now_playing_lyrics":
+            let songs = !discovery.recommendedSongs.isEmpty
+                ? discovery.recommendedSongs
+                : (!discovery.dailySongs.isEmpty ? discovery.dailySongs : allLibraryTracks)
+            if !songs.isEmpty {
+                playContext(songs, startingAt: 0)
+                showsLyrics = true
+                isNowPlayingPresented = true
+            }
         default:
             break
         }
