@@ -27,6 +27,7 @@ const KUGOU_ANDROID_SALT: &str = "OIlwieks28dk2k092lksi2UIkp";
 const KUGOU_APPID: &str = "1005";
 const KUGOU_CLIENTVER: &str = "20489";
 const KUGOU_SRCAPPID: &str = "2919";
+const MAX_REMOTE_PLAYLIST_TRACKS: usize = 3000;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct NeteaseSession {
@@ -827,68 +828,82 @@ impl AccountManager {
         if uid <= 0 {
             return Ok(Vec::new());
         }
-        let (val, _) = self.netease_eapi_post(
-            "/api/user/playlist",
-            json!({"uid": uid, "limit": 100, "offset": 0}),
-            Some(session),
-            &session.device_id,
-        )?;
-        let list = val
-            .get("playlist")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let mut out = Vec::with_capacity(list.len());
-        for (idx, item) in list.into_iter().enumerate() {
-            let id = item.get("id").and_then(Value::as_i64).unwrap_or(0);
-            let name = item
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim()
-                .to_string();
-            if id <= 0 || name.is_empty() {
-                continue;
-            }
-            let creator_id = item
-                .pointer("/creator/userId")
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
-            let creator = item
-                .pointer("/creator/nickname")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim()
-                .to_string();
-            let cover_url = item
-                .get("coverImgUrl")
-                .and_then(Value::as_str)
-                .map(normalize_url)
+        let limit: usize = 100;
+        let mut offset: usize = 0;
+        let mut seen_ids: HashSet<i64> = HashSet::new();
+        let mut out = Vec::new();
+        for _ in 0..20 {
+            let (val, _) = self.netease_eapi_post(
+                "/api/user/playlist",
+                json!({"uid": uid, "limit": limit, "offset": offset}),
+                Some(session),
+                &session.device_id,
+            )?;
+            let list = val
+                .get("playlist")
+                .and_then(Value::as_array)
+                .cloned()
                 .unwrap_or_default();
-            let track_count = item
-                .get("trackCount")
-                .and_then(Value::as_u64)
-                .unwrap_or(0) as usize;
-            let description = item
-                .get("description")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim()
-                .to_string();
-            let special_type = item.get("specialType").and_then(Value::as_i64).unwrap_or(0);
-            let is_user_owned = creator_id == uid;
-            let is_favorites = is_user_owned && (special_type == 5 || idx == 0);
-            out.push(RemotePlaylistSummary {
-                id: id.to_string(),
-                source: "netease".into(),
-                name,
-                creator,
-                cover_url,
-                track_count,
-                description,
-                is_user_owned,
-                is_favorites,
-            });
+            if list.is_empty() {
+                break;
+            }
+            let page_len = list.len();
+            let more = val.get("more").and_then(Value::as_bool).unwrap_or(false);
+            for (idx, item) in list.into_iter().enumerate() {
+                let id = item.get("id").and_then(Value::as_i64).unwrap_or(0);
+                let name = item
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if id <= 0 || name.is_empty() || !seen_ids.insert(id) {
+                    continue;
+                }
+                let creator_id = item
+                    .pointer("/creator/userId")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
+                let creator = item
+                    .pointer("/creator/nickname")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let cover_url = item
+                    .get("coverImgUrl")
+                    .and_then(Value::as_str)
+                    .map(normalize_url)
+                    .unwrap_or_default();
+                let track_count = item
+                    .get("trackCount")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0) as usize;
+                let description = item
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let special_type = item.get("specialType").and_then(Value::as_i64).unwrap_or(0);
+                let is_user_owned = creator_id == uid;
+                let is_favorites = is_user_owned && (special_type == 5 || (offset == 0 && idx == 0));
+                out.push(RemotePlaylistSummary {
+                    id: id.to_string(),
+                    source: "netease".into(),
+                    name,
+                    creator,
+                    cover_url,
+                    track_count,
+                    description,
+                    is_user_owned,
+                    is_favorites,
+                });
+            }
+            if !more || page_len < limit {
+                break;
+            }
+            offset += page_len;
         }
         Ok(out)
     }
@@ -1047,7 +1062,7 @@ impl AccountManager {
             .map_err(|_| format!("无效的网易云歌单 ID: {id}"))?;
         let (val, _) = self.netease_eapi_post(
             "/api/v6/playlist/detail",
-            json!({"id": pid, "n": 100, "s": 0}),
+            json!({"id": pid, "n": 1000, "s": 0}),
             session,
             device_id,
         )?;
@@ -1097,13 +1112,15 @@ impl AccountManager {
                 }
             }
         }
+        let mut seen_track_ids: HashSet<i64> = HashSet::new();
         let ordered_ids: Vec<i64> = pl
             .get("trackIds")
             .and_then(Value::as_array)
             .map(|arr| {
                 arr.iter()
                     .filter_map(|x| x.get("id").and_then(Value::as_i64))
-                    .take(300)
+                    .filter(|tid| *tid > 0 && seen_track_ids.insert(*tid))
+                    .take(MAX_REMOTE_PLAYLIST_TRACKS)
                     .collect()
             })
             .unwrap_or_default();
@@ -1113,19 +1130,27 @@ impl AccountManager {
             .copied()
             .filter(|tid| !track_map.contains_key(&tid.to_string()))
             .collect();
-        for chunk in missing.chunks(100) {
+        for chunk in missing.chunks(300) {
             let c_arr: Vec<Value> = chunk.iter().map(|tid| json!({"id": tid})).collect();
             let c_str = serde_json::to_string(&c_arr).unwrap_or_else(|_| "[]".into());
-            if let Ok((detail, _)) = self.netease_eapi_post(
-                "/api/v3/song/detail",
-                json!({"c": c_str}),
-                session,
-                device_id,
-            ) {
-                if let Some(songs) = detail.get("songs").and_then(Value::as_array) {
-                    for item in songs {
-                        if let Some(t) = parse_netease_song(item) {
-                            track_map.insert(t.id.clone(), t);
+            for attempt in 0..2 {
+                if attempt > 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                }
+                if let Ok((detail, _)) = self.netease_eapi_post(
+                    "/api/v3/song/detail",
+                    json!({"c": c_str}),
+                    session,
+                    device_id,
+                ) {
+                    if let Some(songs) = detail.get("songs").and_then(Value::as_array) {
+                        if !songs.is_empty() {
+                            for item in songs {
+                                if let Some(t) = parse_netease_song(item) {
+                                    track_map.insert(t.id.clone(), t);
+                                }
+                            }
+                            break;
                         }
                     }
                 }
@@ -1488,91 +1513,130 @@ impl AccountManager {
         session: &KugouSession,
     ) -> Result<Vec<RemotePlaylistSummary>, String> {
         let uid_num: i64 = session.userid.parse().unwrap_or(0);
-        let body = json!({
-            "userid": session.userid,
-            "token": session.token,
-            "total_ver": 979,
-            "type": 2,
-            "page": 1,
-            "pagesize": 60,
-        });
-        let val = self.kugou_request(
-            "https://gateway.kugou.com",
-            "/v7/get_all_list",
-            "POST",
-            &[
-                ("plat", "1".into()),
-                ("userid", uid_num.to_string()),
-                ("token", session.token.clone()),
-            ],
-            Some(&body),
-            &[("x-router", "cloudlist.service.kugou.com")],
-            false,
-            Some(session),
-            &session.mid,
-        )?;
-        let status = val.get("status").and_then(Value::as_i64).unwrap_or(0);
-        let err_code = val.get("error_code").and_then(Value::as_i64).unwrap_or(0);
-        if status == 0 && err_code != 0 {
-            return Err(format!("获取酷狗歌单失败 (error_code={err_code})"));
-        }
-        let items = val
-            .pointer("/data/info")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
+        let pagesize: usize = 100;
+        let mut seen_ids: HashSet<String> = HashSet::new();
+        let mut raw_seen: usize = 0;
+        let mut expected_total: usize = 0;
         let mut out = Vec::new();
-        for item in items {
-            let name = item
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim()
-                .to_string();
-            let gcid = item
-                .get("global_collection_id")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim()
-                .to_string();
-            if name.is_empty() || gcid.is_empty() {
-                continue;
+        for page in 1..=20 {
+            let body = json!({
+                "userid": session.userid,
+                "token": session.token,
+                "total_ver": 0,
+                "type": 2,
+                "page": page,
+                "pagesize": pagesize,
+            });
+            let val = self.kugou_request(
+                "https://gateway.kugou.com",
+                "/v7/get_all_list",
+                "POST",
+                &[
+                    ("plat", "1".into()),
+                    ("userid", uid_num.to_string()),
+                    ("token", session.token.clone()),
+                ],
+                Some(&body),
+                &[("x-router", "cloudlist.service.kugou.com")],
+                false,
+                Some(session),
+                &session.mid,
+            )?;
+            let status = val.get("status").and_then(Value::as_i64).unwrap_or(0);
+            let err_code = val.get("error_code").and_then(Value::as_i64).unwrap_or(0);
+            if status == 0 && err_code != 0 {
+                if page == 1 {
+                    return Err(format!("获取酷狗歌单失败 (error_code={err_code})"));
+                }
+                break;
             }
-            let cover_url = item
-                .get("pic")
-                .and_then(Value::as_str)
-                .map(|s| normalize_url(&s.replace("{size}", "400")))
+            let list_count = val
+                .pointer("/data/list_count")
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as usize;
+            let collect_count = val
+                .pointer("/data/collect_count")
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as usize;
+            if list_count + collect_count > expected_total {
+                expected_total = list_count + collect_count;
+            }
+            let items = val
+                .pointer("/data/info")
+                .and_then(Value::as_array)
+                .cloned()
                 .unwrap_or_default();
-            let count = item.get("count").and_then(Value::as_u64).unwrap_or(0) as usize;
-            let creator = item
-                .get("list_create_username")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim()
-                .to_string();
-            let create_uid = value_to_id_string(item.get("list_create_userid"));
-            let is_user_owned = create_uid == session.userid || item.get("source").and_then(Value::as_i64) == Some(1);
-            let is_favorites = name.contains("我喜欢") || item.get("listid").and_then(Value::as_i64) == Some(2);
-            out.push(RemotePlaylistSummary {
-                id: gcid,
-                source: "kugou".into(),
-                name,
-                creator: if creator.is_empty() {
-                    session.profile.nickname.clone()
-                } else {
-                    creator
-                },
-                cover_url,
-                track_count: count,
-                description: item
-                    .get("intro")
+            if items.is_empty() {
+                break;
+            }
+            let page_len = items.len();
+            raw_seen += page_len;
+            for item in items {
+                if item.get("is_del").and_then(Value::as_i64) == Some(1) {
+                    continue;
+                }
+                let name = item
+                    .get("name")
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .trim()
-                    .to_string(),
-                is_user_owned,
-                is_favorites,
-            });
+                    .to_string();
+                let gcid = item
+                    .get("global_collection_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let id = if !gcid.is_empty() {
+                    gcid
+                } else {
+                    let sp = value_to_id_string(item.get("specialid"));
+                    if sp == "0" { String::new() } else { sp }
+                };
+                if name.is_empty() || id.is_empty() || !seen_ids.insert(id.clone()) {
+                    continue;
+                }
+                let cover_url = item
+                    .get("pic")
+                    .and_then(Value::as_str)
+                    .map(|s| normalize_url(&s.replace("{size}", "400")))
+                    .unwrap_or_default();
+                let count = item.get("count").and_then(Value::as_u64).unwrap_or(0) as usize;
+                let creator = item
+                    .get("list_create_username")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let create_uid = value_to_id_string(item.get("list_create_userid"));
+                let is_user_owned = create_uid == session.userid
+                    || item.get("source").and_then(Value::as_i64) == Some(1);
+                let is_favorites =
+                    name.contains("我喜欢") || item.get("listid").and_then(Value::as_i64) == Some(2);
+                out.push(RemotePlaylistSummary {
+                    id,
+                    source: "kugou".into(),
+                    name,
+                    creator: if creator.is_empty() {
+                        session.profile.nickname.clone()
+                    } else {
+                        creator
+                    },
+                    cover_url,
+                    track_count: count,
+                    description: item
+                        .get("intro")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim()
+                        .to_string(),
+                    is_user_owned,
+                    is_favorites,
+                });
+            }
+            if page_len < pagesize || (expected_total > 0 && raw_seen >= expected_total) {
+                break;
+            }
         }
         Ok(out)
     }
@@ -1728,30 +1792,105 @@ impl AccountManager {
             is_favorites: false,
         };
 
-        // If `id` looks like a Kugou `global_collection_id` (`collection_...`), call pubsongs endpoint first.
+        // If `id` looks like a Kugou `global_collection_id` (`collection_...`), paginate pubsongs completely.
         if id.starts_with("collection_") {
-            if let Ok(val) = self.kugou_request(
-                "https://gateway.kugou.com",
-                "/pubsongs/v2/get_other_list_file_nofilt",
-                "GET",
-                &[
-                    ("area_code", "1".into()),
-                    ("begin_idx", "0".into()),
-                    ("plat", "1".into()),
-                    ("type", "1".into()),
-                    ("mode", "1".into()),
-                    ("personal_switch", "1".into()),
-                    ("pagesize", "150".into()),
-                    ("global_collection_id", id.to_string()),
-                ],
-                None,
-                &[],
-                false,
-                session,
-                fallback_mid,
-            ) {
-                if let Some(arr) = val.pointer("/data/songs").and_then(Value::as_array) {
-                    tracks = arr.iter().filter_map(parse_kugou_song).collect();
+            let mut seen_tracks: HashSet<String> = HashSet::new();
+            let mut begin_idx: usize = 0;
+            let mut api_total: usize = 0;
+            for page_idx in 0..20 {
+                if tracks.len() >= MAX_REMOTE_PLAYLIST_TRACKS {
+                    break;
+                }
+                let mut fetched: Option<(usize, Value)> = None;
+                for (attempt, ps) in [300usize, 100usize].into_iter().enumerate() {
+                    if attempt > 0 {
+                        std::thread::sleep(std::time::Duration::from_millis(300));
+                    }
+                    if let Ok(val) = self.kugou_request(
+                        "https://gateway.kugou.com",
+                        "/pubsongs/v2/get_other_list_file_nofilt",
+                        "GET",
+                        &[
+                            ("area_code", "1".into()),
+                            ("begin_idx", begin_idx.to_string()),
+                            ("plat", "1".into()),
+                            ("type", "1".into()),
+                            ("mode", "1".into()),
+                            ("personal_switch", "1".into()),
+                            ("pagesize", ps.to_string()),
+                            ("global_collection_id", id.to_string()),
+                        ],
+                        None,
+                        &[],
+                        false,
+                        session,
+                        fallback_mid,
+                    ) {
+                        fetched = Some((ps, val));
+                        break;
+                    }
+                }
+                let Some((active_ps, val)) = fetched else {
+                    break;
+                };
+                if page_idx == 0 {
+                    if let Some(info) = val.pointer("/data/list_info") {
+                        if summary.name == "酷狗歌单" || summary.name.is_empty() {
+                            let n = info
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .trim();
+                            if !n.is_empty() {
+                                summary.name = n.to_string();
+                            }
+                        }
+                        if summary.creator == "酷狗音乐" || summary.creator.is_empty() {
+                            let c = info
+                                .get("list_create_username")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .trim();
+                            if !c.is_empty() {
+                                summary.creator = c.to_string();
+                            }
+                        }
+                        if summary.cover_url.is_empty() {
+                            if let Some(pic) = info.get("pic").and_then(Value::as_str) {
+                                let normalized = normalize_url(&pic.replace("{size}", "400"));
+                                if !normalized.is_empty() {
+                                    summary.cover_url = normalized;
+                                }
+                            }
+                        }
+                    }
+                }
+                let count = val
+                    .pointer("/data/count")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0) as usize;
+                if count > api_total {
+                    api_total = count;
+                }
+                let arr = match val.pointer("/data/songs").and_then(Value::as_array) {
+                    Some(a) if !a.is_empty() => a,
+                    _ => break,
+                };
+                // Advance by RAW song array length (including shielded stubs) so offsets never overlap.
+                let raw_len = arr.len();
+                for item in arr {
+                    if tracks.len() >= MAX_REMOTE_PLAYLIST_TRACKS {
+                        break;
+                    }
+                    if let Some(t) = parse_kugou_song(item) {
+                        if seen_tracks.insert(t.id.clone()) {
+                            tracks.push(t);
+                        }
+                    }
+                }
+                begin_idx += raw_len;
+                if (api_total > 0 && begin_idx >= api_total) || (api_total == 0 && raw_len < active_ps) {
+                    break;
                 }
             }
         }
@@ -1883,8 +2022,10 @@ fn parse_kugou_song(v: &Value) -> Option<Track> {
     let mut title = raw_name.clone();
     if artist.is_empty() {
         if let Some((a, t)) = raw_name.split_once(" - ") {
-            artist = a.trim().to_string();
-            title = t.trim().to_string();
+            if !t.trim().is_empty() {
+                artist = a.trim().to_string();
+                title = t.trim().to_string();
+            }
         }
     }
     if artist.is_empty() {
